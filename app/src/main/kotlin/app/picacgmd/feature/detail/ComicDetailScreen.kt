@@ -1,5 +1,6 @@
 package app.picacgmd.feature.detail
 
+import app.picacgmd.core.designsystem.window.secureDialogProperties
 import app.picacgmd.core.designsystem.window.secureModalBottomSheetProperties
 import app.picacgmd.core.designsystem.window.securePopupProperties
 import androidx.compose.foundation.LocalIndication
@@ -85,31 +86,48 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Comment
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadDone
+import androidx.compose.material.icons.outlined.Downloading
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PauseCircleOutline
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -125,6 +143,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -147,9 +166,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.picacgmd.R
+import app.picacgmd.core.data.db.DownloadComic
+import app.picacgmd.core.data.db.DownloadEp
+import app.picacgmd.core.data.db.DownloadStatus
 import app.picacgmd.core.data.settings.AppSettings
 import app.picacgmd.core.data.settings.renderCopyName
 import app.picacgmd.core.designsystem.component.AppButton
+import app.picacgmd.core.designsystem.component.AppFilledTonalButton
+import app.picacgmd.core.designsystem.component.AppFilledTonalIconButton
 import app.picacgmd.core.designsystem.component.AppTextButton
 import app.picacgmd.core.designsystem.component.ComicCover
 import app.picacgmd.core.designsystem.component.ComicCoverCard
@@ -175,7 +199,12 @@ import app.picacgmd.feature.comics.readMarkText
 import app.picacgmd.feature.comics.rememberImageUrl
 import app.picacgmd.feature.comics.rememberReadMarks
 import app.picacgmd.feature.comments.CommentRow
+import app.picacgmd.feature.settings.formatBytes
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 /** Chapter rows shown before 「展开全部」 (board 10). */
 private const val COLLAPSED_CHAPTER_COUNT = 8
@@ -205,6 +234,8 @@ fun ComicDetailScreen(
     onComicClick: (String) -> Unit,
     onOpenComments: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onReadDownloaded: (comicId: String, epOrder: Int?) -> Unit = { id, order -> onRead(id, order ?: 1, 0) },
+    onDownloadChaptersWithCatalogue: ((ComicInfo, List<Ep>, List<Ep>?) -> Unit)? = null,
 ) {
     val container = LocalAppContainer.current
     val downloads = (LocalContext.current.applicationContext as DownloadManagerOwner).downloadManager
@@ -212,13 +243,16 @@ fun ComicDetailScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val preferences by container.settingsRepository.settings.collectAsStateWithLifecycle(null)
     val library by viewModel.library.collectAsStateWithLifecycle()
+    val download by viewModel.download.collectAsStateWithLifecycle()
     val hiddenKeywords by viewModel.hiddenKeywords.collectAsStateWithLifecycle()
     val showTagFavourites by viewModel.showTagFavourites.collectAsStateWithLifecycle()
     val favouriteTags by viewModel.favouriteTags.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val failedTemplate = stringResource(R.string.detail_action_failed, "%s")
     val blockedTemplate = stringResource(R.string.detail_keyword_blocked_message, "%s")
     val unblockedTemplate = stringResource(R.string.detail_keyword_unblocked_message, "%s")
+    val chapterNotDownloaded = stringResource(R.string.detail_chapter_not_downloaded)
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { snackbar.showSnackbar(failedTemplate.replace("%s", it)) }
     }
@@ -289,6 +323,21 @@ fun ComicDetailScreen(
                 showTagFavourites = showTagFavourites,
                 favouriteTags = favouriteTags,
                 onToggleTagFavourite = viewModel::toggleTagFavourite,
+                download = download,
+                onReadDownloaded = { epOrder -> onReadDownloaded(comic.id, epOrder) },
+                onUnavailableChapter = {
+                    scope.launch {
+                        snackbar.currentSnackbarData?.dismiss()
+                        snackbar.showSnackbar(chapterNotDownloaded)
+                    }
+                },
+                onRetryOnline = viewModel::load,
+                onPauseDownload = viewModel::pauseDownload,
+                onResumeDownload = viewModel::resumeDownload,
+                onRetryFailedDownloads = viewModel::retryFailedDownloads,
+                onRetryChapterDownload = viewModel::retryChapterDownload,
+                onDeleteDownload = viewModel::deleteDownload,
+                onDeleteChapterDownload = viewModel::deleteChapterDownload,
             )
         }
     }
@@ -298,7 +347,14 @@ fun ComicDetailScreen(
         DownloadPickerSheet(
             eps = state.eps.orEmpty(),
             onDismiss = { downloadPicker = false },
-            onConfirm = { downloadPicker = false; onDownloadChapters(comic, it) },
+            onConfirm = { selected ->
+                downloadPicker = false
+                if (onDownloadChaptersWithCatalogue != null) {
+                    onDownloadChaptersWithCatalogue(comic, selected, state.eps)
+                } else {
+                    onDownloadChapters(comic, selected)
+                }
+            },
         )
     }
 }
@@ -348,6 +404,16 @@ internal fun DetailBody(
     showTagFavourites: Boolean,
     favouriteTags: Set<String>,
     onToggleTagFavourite: (String) -> Unit,
+    download: DetailDownloadState = DetailDownloadState(),
+    onReadDownloaded: (Int?) -> Unit = { order -> onRead(order ?: 1, 0) },
+    onUnavailableChapter: () -> Unit = {},
+    onRetryOnline: () -> Unit = {},
+    onPauseDownload: () -> Unit = {},
+    onResumeDownload: () -> Unit = {},
+    onRetryFailedDownloads: () -> Unit = {},
+    onRetryChapterDownload: (String) -> Unit = {},
+    onDeleteDownload: () -> Unit = {},
+    onDeleteChapterDownload: (String) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val collapsed by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
@@ -363,16 +429,40 @@ internal fun DetailBody(
     val copyName = { clipboard.nativeClipboardManager.setPrimaryClip(ClipData.newPlainText("plain text", copyText)) }
     var showAllChapters by rememberSaveable { mutableStateOf(false) }
     var chaptersReversed by rememberSaveable { mutableStateOf(false) }
+    var confirmingDeleteComic by rememberSaveable { mutableStateOf(false) }
+    var deletingChapter by remember { mutableStateOf<Ep?>(null) }
     val motion = MaterialTheme.motionScheme
     // Outside the LazyColumn: the marks keep one holder however often the row scrolls away.
     val readMarks = rememberReadMarks(remember(state.recommendations) { state.recommendations.map(ComicSimple::id) })
-    val cover = rememberImageUrl(comic.thumb)
+    val networkCover = rememberImageUrl(comic.thumb)
+    val cover = state.localCover ?: networkCover
     var coverOpen by rememberSaveable { mutableStateOf(false) }
+    val showFullMetadata = !state.offline || state.storedComplete
+    val unfinishedDownload = download.activeComic?.takeIf { it.status != DownloadStatus.DONE }
     // The page stays where it is under the opened cover, but only the cover can be reached and read out.
     val underCover = if (coverOpen) Modifier.clearAndSetSemantics { } else Modifier
     Box(Modifier.fillMaxSize()) {
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize().then(underCover), contentPadding = PaddingValues(bottom = 112.dp)) {
-            item(key = "hero") { Hero(comic, cover, copyText, preferences.confirmCopy, copyName) { coverOpen = true } }
+            item(key = "hero") {
+                Hero(
+                    comic = comic,
+                    cover = cover,
+                    showMetadata = showFullMetadata,
+                    copyText = copyText,
+                    confirmCopy = preferences.confirmCopy,
+                    onCopy = copyName,
+                    onCoverClick = { coverOpen = true },
+                )
+            }
+            if (state.offline) {
+                item(key = "offline") {
+                    OfflineNotice(
+                        savedAtMillis = state.savedAtMillis,
+                        retrying = state.retryingOnline,
+                        onRetry = onRetryOnline,
+                    )
+                }
+            }
             // Always in the list, so blocking or unblocking a word makes room for the notice instead of jumping.
             item(key = "hidden") {
                 AnimatedVisibility(
@@ -385,17 +475,33 @@ internal fun DetailBody(
                 ActionRow(
                     comic = comic,
                     library = library,
+                    download = download,
+                    offline = state.offline,
+                    storedComplete = state.storedComplete,
                     onLike = onLike,
                     onFavourite = onFavourite,
                     onSubscribe = onSubscribe,
                     onDownload = onDownload,
+                    onRequestDeleteDownload = { confirmingDeleteComic = true },
                 )
+            }
+            if (unfinishedDownload != null) {
+                item(key = "download-progress") {
+                    DownloadProgressStrip(
+                        comic = unfinishedDownload,
+                        download = download,
+                        onPause = onPauseDownload,
+                        onResume = onResumeDownload,
+                        onRetryFailed = onRetryFailedDownloads,
+                    )
+                }
             }
             if (comic.description.isNotBlank()) item(key = "desc") { Description(comic.description) }
             if (comic.author.isNotBlank() || comic.chineseTeam.isNotBlank() || comic.uploader() != null) {
                 item(key = "people") {
                     People(
                         comic = comic,
+                        localAvatar = state.localAvatar,
                         showAuthorSearch = preferences.showAuthorSearch,
                         onAuthorClick = onAuthorClick,
                         onTeamClick = onTeamClick,
@@ -428,49 +534,58 @@ internal fun DetailBody(
             chapters(
                 state = state,
                 library = library,
+                download = download,
                 showAll = showAllChapters,
                 reversed = chaptersReversed,
                 onRead = onRead,
+                onReadDownloaded = { epOrder -> onReadDownloaded(epOrder) },
+                onUnavailableChapter = onUnavailableChapter,
                 onRetry = onRetryEps,
+                onRetryChapterDownload = onRetryChapterDownload,
+                onRequestDeleteChapter = { deletingChapter = it },
                 onToggleShowAll = { showAllChapters = !showAllChapters },
             )
-            if (state.recommendations.isNotEmpty()) {
-                item(key = "rec-header") { SectionHeader(title = stringResource(R.string.detail_recommend)) }
-                item(key = "rec") {
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(state.recommendations, key = { it.id }) { rec ->
-                            val mark = readMarkText(readMarks.chapterOf(rec.id), rec.epsCount)
-                            ComicCoverCard(
-                                title = rec.title,
-                                coverUrl = rememberImageUrl(rec.thumb),
-                                onClick = { onComicClick(rec.id) },
-                                modifier = Modifier.width(112.dp),
-                                progressLabel = mark?.label,
-                                progressDetail = mark?.detail,
-                                progressDetailShort = mark?.detailShort,
-                            )
+            if (state.offline) {
+                item(key = "offline-footer") { OfflineSectionsNote() }
+            } else {
+                if (state.recommendations.isNotEmpty()) {
+                    item(key = "rec-header") { SectionHeader(title = stringResource(R.string.detail_recommend)) }
+                    item(key = "rec") {
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(state.recommendations, key = { it.id }) { rec ->
+                                val mark = readMarkText(readMarks.chapterOf(rec.id), rec.epsCount)
+                                ComicCoverCard(
+                                    title = rec.title,
+                                    coverUrl = rememberImageUrl(rec.thumb),
+                                    onClick = { onComicClick(rec.id) },
+                                    modifier = Modifier.width(112.dp),
+                                    progressLabel = mark?.label,
+                                    progressDetail = mark?.detail,
+                                    progressDetailShort = mark?.detailShort,
+                                )
+                            }
                         }
                     }
                 }
-            }
-            item(key = "comments-header") {
-                SectionHeader(
-                    title = stringResource(R.string.detail_comments, comic.commentsCount),
-                    actionLabel = stringResource(R.string.detail_comments_all),
-                    onActionClick = onOpenComments,
-                )
-            }
-            item(key = "comments") {
-                Column(Modifier.clickable(onClick = onOpenComments)) {
-                    if (state.commentsLoaded && state.comments.isEmpty()) {
-                        Text(
-                            stringResource(R.string.detail_comments_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        )
+                item(key = "comments-header") {
+                    SectionHeader(
+                        title = stringResource(R.string.detail_comments, comic.commentsCount),
+                        actionLabel = stringResource(R.string.detail_comments_all),
+                        onActionClick = onOpenComments,
+                    )
+                }
+                item(key = "comments") {
+                    Column(Modifier.clickable(onClick = onOpenComments)) {
+                        if (state.commentsLoaded && state.comments.isEmpty()) {
+                            Text(
+                                stringResource(R.string.detail_comments_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            )
+                        }
+                        state.comments.forEach { comment -> CommentRow(comment = comment, compact = true) }
                     }
-                    state.comments.forEach { comment -> CommentRow(comment = comment, compact = true) }
                 }
             }
         }
@@ -503,11 +618,41 @@ internal fun DetailBody(
             eps = state.eps.orEmpty(),
             currentEpPages = library.currentEpPages,
             downloadedEpIds = library.downloadedEpIds,
+            download = download,
+            offline = state.offline,
             onRead = onRead,
+            onReadDownloaded = onReadDownloaded,
+            onUnavailableChapter = onUnavailableChapter,
+            onRetryChapterDownload = onRetryChapterDownload,
+            onRequestDeleteChapter = { deletingChapter = it },
             modifier = Modifier.align(Alignment.BottomCenter).then(underCover),
         )
 
         CoverViewer(visible = coverOpen, coverUrl = cover, title = comic.title, onClose = { coverOpen = false })
+    }
+
+    if (confirmingDeleteComic) {
+        DownloadDeleteDialog(
+            title = stringResource(R.string.detail_download_delete_comic_title, comic.title),
+            description = stringResource(R.string.detail_download_delete_comic_desc),
+            onDismiss = { confirmingDeleteComic = false },
+            onConfirm = {
+                confirmingDeleteComic = false
+                onDeleteDownload()
+            },
+        )
+    }
+    deletingChapter?.let { chapter ->
+        val chapterTitle = chapter.title.ifBlank { chapter.order.toString() }
+        DownloadDeleteDialog(
+            title = stringResource(R.string.detail_download_delete_chapter_title, chapterTitle),
+            description = stringResource(R.string.detail_download_delete_chapter_desc),
+            onDismiss = { deletingChapter = null },
+            onConfirm = {
+                deletingChapter = null
+                onDeleteChapterDownload(chapter.id)
+            },
+        )
     }
 }
 
@@ -517,6 +662,7 @@ internal fun DetailBody(
 private fun Hero(
     comic: ComicInfo,
     cover: String?,
+    showMetadata: Boolean,
     copyText: String,
     confirmCopy: Boolean,
     onCopy: () -> Unit,
@@ -549,7 +695,7 @@ private fun Hero(
                                 .semantics { contentDescription = viewCover },
                         ),
                     shape = coverShape,
-                    badge = if (comic.finished) stringResource(R.string.comics_finished) else null,
+                    badge = if (showMetadata && comic.finished) stringResource(R.string.comics_finished) else null,
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     CopyableTitle(
@@ -560,17 +706,19 @@ private fun Hero(
                         style = MaterialTheme.typography.titleLargeEmphasized,
                         maxLines = 4,
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        MetaInfo(MetaIcons.Likes, formatCount(comic.likesCount.toLong()))
-                        MetaInfo(MetaIcons.Views, formatCount(comic.viewsCount))
-                        MetaInfo(MetaIcons.Pages, stringResource(R.string.comics_pages_eps, comic.pagesCount, comic.epsCount))
-                    }
-                    comic.updatedAt?.take(10)?.let {
-                        Text(
-                            stringResource(R.string.detail_updated, it),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    if (showMetadata) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            MetaInfo(MetaIcons.Likes, formatCount(comic.likesCount.toLong()))
+                            MetaInfo(MetaIcons.Views, formatCount(comic.viewsCount))
+                            MetaInfo(MetaIcons.Pages, stringResource(R.string.comics_pages_eps, comic.pagesCount, comic.epsCount))
+                        }
+                        comic.updatedAt?.take(10)?.let {
+                            Text(
+                                stringResource(R.string.detail_updated, it),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -671,6 +819,58 @@ private fun Modifier.longPressable(label: String, held: Boolean, onLongPress: ()
         }
 }
 
+/** Shown in the notice slot when the server cannot be reached and a local snapshot is displayed instead. */
+@Composable
+private fun OfflineNotice(savedAtMillis: Long?, retrying: Boolean, onRetry: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val savedDate = remember(savedAtMillis) {
+        savedAtMillis?.takeIf { it > 0L }?.let { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it)) }
+    }
+    Row(
+        Modifier
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .background(colors.surfaceContainerHigh, MaterialTheme.shapes.medium)
+            .padding(start = 12.dp, end = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.CloudOff, contentDescription = null, modifier = Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+        Text(
+            text = if (savedDate != null) stringResource(R.string.detail_offline_saved, savedDate)
+            else stringResource(R.string.detail_offline),
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        AppTextButton(onClick = onRetry, enabled = !retrying) {
+            Text(stringResource(R.string.detail_offline_retry))
+        }
+    }
+}
+
+/** Replaces recommendations and comments while viewing a stored comic offline. */
+@Composable
+private fun OfflineSectionsNote() {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+            .heightIn(min = 48.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.CloudOff, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+        Text(
+            stringResource(R.string.detail_offline_sections_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+    }
+}
+
 /** Why this comic is missing from the lists, and where the blocked words are kept. */
 @Composable
 private fun HiddenNotice() {
@@ -697,26 +897,34 @@ private fun HiddenNotice() {
 private fun ActionRow(
     comic: ComicInfo,
     library: LibraryState,
+    download: DetailDownloadState,
+    offline: Boolean,
+    storedComplete: Boolean,
     onLike: () -> Unit,
     onFavourite: () -> Unit,
     onSubscribe: () -> Unit,
     onDownload: () -> Unit,
+    onRequestDeleteDownload: () -> Unit,
 ) {
+    val showLiked = comic.isLiked && (!offline || storedComplete)
+    val showFavourited = comic.isFavourite && (!offline || storedComplete)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
         ActionToggle(
-            on = comic.isLiked,
+            on = showLiked,
             iconOn = Icons.Filled.Favorite, iconOff = Icons.Outlined.FavoriteBorder,
-            label = if (comic.isLiked) stringResource(R.string.detail_liked) else stringResource(R.string.detail_like),
+            label = if (showLiked) stringResource(R.string.detail_liked) else stringResource(R.string.detail_like),
             onClick = onLike,
+            enabled = !offline,
         )
         ActionToggle(
-            on = comic.isFavourite,
+            on = showFavourited,
             iconOn = Icons.Filled.Bookmark, iconOff = Icons.Outlined.BookmarkBorder,
-            label = if (comic.isFavourite) stringResource(R.string.detail_favourited) else stringResource(R.string.detail_favourite),
+            label = if (showFavourited) stringResource(R.string.detail_favourited) else stringResource(R.string.detail_favourite),
             onClick = onFavourite,
+            enabled = !offline,
         )
         ActionToggle(
             on = library.subscribed,
@@ -724,26 +932,292 @@ private fun ActionRow(
             label = if (library.subscribed) stringResource(R.string.detail_subscribed) else stringResource(R.string.detail_subscribe),
             onClick = onSubscribe,
         )
-        val downloadLabel = stringResource(R.string.detail_download)
+        DownloadActionButton(
+            comic = comic,
+            download = download,
+            offline = offline,
+            onDownload = onDownload,
+            onRequestDeleteDownload = onRequestDeleteDownload,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun DownloadActionButton(
+    comic: ComicInfo,
+    download: DetailDownloadState,
+    offline: Boolean,
+    onDownload: () -> Unit,
+    onRequestDeleteDownload: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val active = download.activeComic
+    var menu by remember { mutableStateOf(false) }
+
+    val icon: ImageVector
+    val label: String
+    val containerColor: Color
+    val contentColor: Color
+    val labelColor: Color
+    when (active?.status) {
+        DownloadStatus.QUEUED, DownloadStatus.RUNNING -> {
+            icon = Icons.Outlined.Downloading
+            label = stringResource(R.string.detail_download_downloading)
+            containerColor = colors.primaryContainer
+            contentColor = colors.onPrimaryContainer
+            labelColor = colors.primary
+        }
+        DownloadStatus.PAUSED -> {
+            icon = Icons.Outlined.Pause
+            label = stringResource(R.string.detail_download_paused)
+            containerColor = colors.primaryContainer
+            contentColor = colors.onPrimaryContainer
+            labelColor = colors.primary
+        }
+        DownloadStatus.FAILED -> {
+            icon = Icons.Outlined.ErrorOutline
+            label = stringResource(R.string.detail_download_failed)
+            containerColor = colors.errorContainer
+            contentColor = colors.onErrorContainer
+            labelColor = colors.error
+        }
+        DownloadStatus.DONE -> {
+            icon = Icons.Outlined.DownloadDone
+            label = stringResource(R.string.detail_download_done)
+            containerColor = colors.primaryContainer
+            contentColor = colors.onPrimaryContainer
+            labelColor = colors.primary
+        }
+        null, DownloadStatus.DELETING -> {
+            icon = Icons.Outlined.Download
+            label = stringResource(R.string.detail_download)
+            containerColor = colors.surfaceContainerHigh
+            contentColor = colors.onSurfaceVariant
+            labelColor = colors.onSurfaceVariant
+        }
+    }
+    val enabled = if (active != null) true else (!offline && comic.allowDownload)
+    Box {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(68.dp)) {
             FilledTonalIconButton(
-                onClick = onDownload,
-                enabled = comic.allowDownload,
+                onClick = { if (active != null) menu = true else onDownload() },
+                enabled = enabled,
                 shapes = IconButtonDefaults.shapes(),
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    containerColor = containerColor,
+                    contentColor = contentColor,
+                    disabledContainerColor = colors.onSurface.copy(alpha = 0.10f),
+                    disabledContentColor = colors.onSurface.copy(alpha = 0.38f),
                 ),
                 modifier = Modifier.size(52.dp),
-            ) { Icon(Icons.Outlined.Download, downloadLabel) }
+            ) { Icon(icon, label) }
             Text(
-                downloadLabel,
+                label,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (enabled) labelColor else colors.onSurface.copy(alpha = 0.38f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 4.dp),
             )
+        }
+        if (active != null) {
+            DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                properties = securePopupProperties(focusable = true),
+            ) {
+                val addEnabled = !offline && comic.allowDownload
+                DropdownMenuItem(
+                    enabled = addEnabled,
+                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, contentDescription = null) },
+                    text = {
+                        Column(
+                            Modifier.padding(vertical = if (offline) 6.dp else 0.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(stringResource(R.string.detail_download_add_chapters))
+                            if (offline) {
+                                Text(
+                                    stringResource(R.string.detail_requires_network),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurface.copy(alpha = 0.38f),
+                                )
+                            }
+                        }
+                    },
+                    onClick = { menu = false; onDownload() },
+                )
+                val sizeText = remember(active.downloadedBytes) { context.formatBytes(active.downloadedBytes) }
+                val deleteSummary = if (active.selectedEpCount > 0) {
+                    stringResource(R.string.detail_download_delete_summary, active.completedEpCount, active.selectedEpCount, sizeText)
+                } else {
+                    stringResource(R.string.detail_download_delete_summary_done_only, active.completedEpCount, sizeText)
+                }
+                DropdownMenuItem(
+                    leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+                    text = {
+                        Column(Modifier.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(stringResource(R.string.detail_download_delete))
+                            Text(
+                                deleteSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    onClick = { menu = false; onRequestDeleteDownload() },
+                )
+            }
+        }
+    }
+}
+
+/** Live progress strip shown under the four actions while this comic has unfinished download work. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun DownloadProgressStrip(
+    comic: DownloadComic,
+    download: DetailDownloadState,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRetryFailed: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isActive = comic.status == DownloadStatus.RUNNING || comic.status == DownloadStatus.QUEUED
+    val isWaiting = isActive && download.waitingForUnmetered
+    val fraction = when {
+        comic.selectedPictureCount > 0 -> (comic.completedPictureCount.toFloat() / comic.selectedPictureCount).coerceIn(0f, 1f)
+        comic.selectedEpCount > 0 -> (comic.completedEpCount.toFloat() / comic.selectedEpCount).coerceIn(0f, 1f)
+        else -> 0f
+    }
+
+    val statusIcon: ImageVector
+    val statusTint: Color
+    val statusText: String
+    when {
+        isWaiting -> {
+            statusIcon = Icons.Outlined.WifiOff
+            statusTint = colors.onSurfaceVariant
+            statusText = if (comic.selectedEpCount > 0) {
+                stringResource(R.string.detail_download_status_waiting_eps, comic.completedEpCount, comic.selectedEpCount)
+            } else {
+                stringResource(R.string.detail_download_status_waiting)
+            }
+        }
+        comic.status == DownloadStatus.RUNNING -> {
+            statusIcon = Icons.Outlined.Downloading
+            statusTint = colors.primary
+            statusText = when {
+                comic.selectedPictureCount > 0 -> stringResource(
+                    R.string.detail_download_status_running_pics,
+                    comic.completedEpCount,
+                    comic.selectedEpCount,
+                    comic.completedPictureCount,
+                    comic.selectedPictureCount,
+                )
+                comic.selectedEpCount > 0 -> stringResource(
+                    R.string.detail_download_status_running_eps,
+                    comic.completedEpCount,
+                    comic.selectedEpCount,
+                )
+                else -> stringResource(R.string.detail_download_downloading)
+            }
+        }
+        comic.status == DownloadStatus.QUEUED -> {
+            statusIcon = Icons.Outlined.Schedule
+            statusTint = colors.onSurfaceVariant
+            statusText = if (comic.selectedEpCount > 0) {
+                stringResource(R.string.detail_download_status_queued_eps, comic.selectedEpCount)
+            } else {
+                stringResource(R.string.detail_download_status_queued)
+            }
+        }
+        comic.status == DownloadStatus.PAUSED -> {
+            statusIcon = Icons.Outlined.PauseCircleOutline
+            statusTint = colors.onSurfaceVariant
+            statusText = when {
+                comic.selectedPictureCount > 0 -> stringResource(
+                    R.string.detail_download_status_paused_pics,
+                    comic.completedEpCount,
+                    comic.selectedEpCount,
+                    comic.completedPictureCount,
+                    comic.selectedPictureCount,
+                )
+                comic.selectedEpCount > 0 -> stringResource(
+                    R.string.detail_download_status_paused_eps,
+                    comic.completedEpCount,
+                    comic.selectedEpCount,
+                )
+                else -> stringResource(R.string.detail_download_paused)
+            }
+        }
+        else -> {
+            statusIcon = Icons.Filled.Error
+            statusTint = colors.error
+            val failedCount = download.failedChapterCount
+            val reason = download.firstFailureReason
+            statusText = when {
+                failedCount > 0 && reason != null -> stringResource(R.string.detail_download_status_failed_eps_reason, failedCount, reason)
+                failedCount > 0 -> stringResource(R.string.detail_download_status_failed_eps, failedCount)
+                reason != null -> stringResource(R.string.detail_download_status_failed_reason, reason)
+                else -> stringResource(R.string.detail_download_failed)
+            }
+        }
+    }
+
+    Row(
+        Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp)
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .background(colors.surfaceContainerLow, MaterialTheme.shapes.large)
+            .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(statusIcon, contentDescription = null, modifier = Modifier.size(16.dp), tint = statusTint)
+                Text(
+                    statusText,
+                    style = MaterialTheme.typography.labelMedium.withTabularFigures(),
+                    color = statusTint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            when {
+                comic.status == DownloadStatus.RUNNING && !isWaiting -> LinearWavyProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth(),
+                    waveSpeed = 0.dp,
+                )
+                comic.status == DownloadStatus.FAILED -> LinearProgressIndicator(
+                    progress = { fraction },
+                    color = colors.error,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                else -> LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        when {
+            isActive -> AppFilledTonalIconButton(onClick = onPause) {
+                Icon(Icons.Outlined.Pause, contentDescription = stringResource(R.string.detail_download_pause))
+            }
+            comic.status == DownloadStatus.PAUSED -> OutlinedIconButton(
+                onClick = onResume,
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(Icons.Outlined.PlayArrow, contentDescription = stringResource(R.string.detail_download_resume))
+            }
+            comic.status == DownloadStatus.FAILED -> AppFilledTonalButton(onClick = onRetryFailed) {
+                Text(stringResource(R.string.detail_download_retry))
+            }
         }
     }
 }
@@ -769,13 +1243,19 @@ private fun ActionToggle(
                 contentColor = colors.onSurfaceVariant,
                 checkedContainerColor = colors.primaryContainer,
                 checkedContentColor = colors.onPrimaryContainer,
+                disabledContainerColor = colors.onSurface.copy(alpha = 0.10f),
+                disabledContentColor = colors.onSurface.copy(alpha = 0.38f),
             ),
             modifier = Modifier.size(52.dp),
         ) { Icon(if (on) iconOn else iconOff, label) }
         Text(
             label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (on) colors.primary else colors.onSurfaceVariant,
+            color = when {
+                !enabled -> colors.onSurface.copy(alpha = 0.38f)
+                on -> colors.primary
+                else -> colors.onSurfaceVariant
+            },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 4.dp),
@@ -790,6 +1270,7 @@ private fun ActionToggle(
 @Composable
 private fun People(
     comic: ComicInfo,
+    localAvatar: String?,
     showAuthorSearch: Boolean,
     onAuthorClick: (String) -> Unit,
     onTeamClick: (String) -> Unit,
@@ -823,7 +1304,10 @@ private fun People(
                 title = uploader.title,
                 description = stringResource(R.string.detail_uploader_description, uploader.name),
                 onClick = { onCreatorClick(uploader.id, uploader.name) },
-            ) { ShapedAvatar(imageUrl = rememberImageUrl(uploader.avatar), initial = uploader.name.trim().take(1), size = 28.dp) }
+            ) {
+                val avatarUrl = localAvatar ?: rememberImageUrl(uploader.avatar)
+                ShapedAvatar(imageUrl = avatarUrl, initial = uploader.name.trim().take(1), size = 28.dp)
+            }
         }
     }
     Column(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1189,10 +1673,15 @@ private fun ChaptersHeader(count: Int, reversed: Boolean, sortable: Boolean, onT
 private fun LazyListScope.chapters(
     state: DetailState,
     library: LibraryState,
+    download: DetailDownloadState,
     showAll: Boolean,
     reversed: Boolean,
     onRead: (Int, Int) -> Unit,
+    onReadDownloaded: (Int) -> Unit,
+    onUnavailableChapter: () -> Unit,
     onRetry: () -> Unit,
+    onRetryChapterDownload: (String) -> Unit,
+    onRequestDeleteChapter: (Ep) -> Unit,
     onToggleShowAll: () -> Unit,
 ) {
     val eps = state.eps
@@ -1206,16 +1695,24 @@ private fun LazyListScope.chapters(
     val ordered = if (reversed) eps.asReversed() else eps
     val visible = if (showAll) ordered else collapsedChapters(ordered, progress?.epOrder)
     // With a download column in every row, the ✓ marks and the download marks each line up.
-    val hasDownloads = library.downloadedEpIds.isNotEmpty()
+    val hasDownloads = download.chapters.isNotEmpty() || library.downloadedEpIds.isNotEmpty()
     items(visible, key = { "ep-${it.id}" }) { ep ->
         val resumeAt = progress?.takeIf { it.epOrder == ep.order }
         ChapterRow(
             ep = ep,
             progress = progress,
             currentEpPages = library.currentEpPages,
+            downloadEp = download.chapters[ep.id],
             downloaded = ep.id in library.downloadedEpIds,
             showDownloadColumn = hasDownloads,
-            onClick = { onRead(ep.order, (resumeAt?.pictureIndex ?: 1) - 1) },
+            offline = state.offline,
+            onClick = {
+                if (state.offline) onReadDownloaded(ep.order)
+                else onRead(ep.order, (resumeAt?.pictureIndex ?: 1) - 1)
+            },
+            onUnavailableClick = onUnavailableChapter,
+            onRetryDownload = { onRetryChapterDownload(ep.id) },
+            onRequestDelete = { onRequestDeleteChapter(ep) },
         )
     }
     if (ordered.size > COLLAPSED_CHAPTER_COUNT) {
@@ -1243,58 +1740,170 @@ private fun collapsedChapters(ordered: List<Ep>, lastRead: Int?): List<Ep> {
     return ordered.subList(start, start + COLLAPSED_CHAPTER_COUNT)
 }
 
-/** Board 10 chapter row: 已读 is a ✓ and a quieter title, 当前 a tinted band with 看到 14/22, 已下载 a green mark. */
+/** Chapter row: 已读 is a ✓ and a quieter title, 当前 a tinted band with 看到 14/22, and right-side download state marks. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChapterRow(
     ep: Ep,
     progress: ReadingProgress?,
     currentEpPages: Int?,
+    downloadEp: DownloadEp?,
     downloaded: Boolean,
     showDownloadColumn: Boolean,
+    offline: Boolean,
     onClick: () -> Unit,
+    onUnavailableClick: () -> Unit,
+    onRetryDownload: (() -> Unit)? = null,
+    onRequestDelete: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     // History keeps only the last position, so every chapter before it counts as read.
     val read = progress != null && ep.order < progress.epOrder
     val position = progress?.takeIf { it.epOrder == ep.order }
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        color = if (position != null) colors.secondaryContainer else Color.Transparent,
-        contentColor = if (position != null) colors.onSecondaryContainer else colors.onSurface,
-    ) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                ep.title.ifBlank { ep.order.toString() },
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (read) FontWeight.Normal else null,
-                color = if (read) colors.onSurfaceVariant else Color.Unspecified,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (position != null) {
-                Text(
-                    if (currentEpPages != null) {
-                        stringResource(R.string.detail_chapter_progress, position.pictureIndex.coerceAtMost(currentEpPages), currentEpPages)
-                    } else {
-                        stringResource(R.string.detail_chapter_progress_page, position.pictureIndex)
-                    },
-                    style = MaterialTheme.typography.labelMedium.withTabularFigures(),
+    val downloadStatus = downloadEp?.status ?: if (downloaded) DownloadStatus.DONE else null
+    val unavailableOffline = offline && downloadStatus != DownloadStatus.DONE
+    val canLongPress = (downloadStatus == DownloadStatus.DONE && onRequestDelete != null) ||
+        (downloadStatus == DownloadStatus.FAILED && (onRetryDownload != null || onRequestDelete != null))
+    var menu by remember { mutableStateOf(false) }
+    val retryLabel = stringResource(R.string.detail_download_retry)
+    val deleteLabel = stringResource(R.string.detail_download_delete_chapter)
+    val menuLabel = stringResource(R.string.detail_chapter_menu)
+
+    val rowBackground = when {
+        menu -> colors.onSurface.copy(alpha = 0.10f)
+        position != null -> colors.secondaryContainer
+        else -> Color.Transparent
+    }
+    val rowContentColor = if (position != null) colors.onSecondaryContainer else colors.onSurface
+    val titleColor = when {
+        unavailableOffline -> colors.onSurface.copy(alpha = 0.38f)
+        read -> colors.onSurfaceVariant
+        else -> Color.Unspecified
+    }
+
+    Box(Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = { if (unavailableOffline) onUnavailableClick() else onClick() },
+                    onLongClick = if (canLongPress) ({ menu = true }) else null,
+                    onLongClickLabel = if (canLongPress) menuLabel else null,
                 )
-            }
-            if (read) {
-                Icon(Icons.Outlined.Check, stringResource(R.string.viewed_mark), Modifier.size(20.dp), tint = colors.onSurfaceVariant)
-            }
-            if (showDownloadColumn) {
-                Box(Modifier.size(20.dp)) {
-                    if (downloaded) {
-                        Icon(Icons.Outlined.DownloadDone, stringResource(R.string.detail_chapter_downloaded), tint = PicaTheme.extendedColors.success)
+                .then(
+                    if (canLongPress) {
+                        Modifier.semantics {
+                            customActions = buildList {
+                                if (downloadStatus == DownloadStatus.FAILED && onRetryDownload != null) {
+                                    add(CustomAccessibilityAction(retryLabel) { onRetryDownload(); true })
+                                }
+                                if (onRequestDelete != null) {
+                                    add(CustomAccessibilityAction(deleteLabel) { onRequestDelete(); true })
+                                }
+                            }
+                        }
+                    } else Modifier,
+                ),
+            color = rowBackground,
+            contentColor = rowContentColor,
+        ) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    ep.title.ifBlank { ep.order.toString() },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = if (read) FontWeight.Normal else null,
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (position != null) {
+                    Text(
+                        if (currentEpPages != null) {
+                            stringResource(R.string.detail_chapter_progress, position.pictureIndex.coerceAtMost(currentEpPages), currentEpPages)
+                        } else {
+                            stringResource(R.string.detail_chapter_progress_page, position.pictureIndex)
+                        },
+                        style = MaterialTheme.typography.labelMedium.withTabularFigures(),
+                    )
+                }
+                if (read) {
+                    Icon(
+                        Icons.Outlined.Check,
+                        stringResource(R.string.viewed_mark),
+                        Modifier.size(20.dp),
+                        tint = if (unavailableOffline) colors.onSurface.copy(alpha = 0.38f) else colors.onSurfaceVariant,
+                    )
+                }
+                if (showDownloadColumn) {
+                    Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                        when (downloadStatus) {
+                            DownloadStatus.DONE -> Icon(
+                                Icons.Outlined.DownloadDone,
+                                stringResource(R.string.detail_chapter_downloaded),
+                                Modifier.size(20.dp),
+                                tint = PicaTheme.extendedColors.success,
+                            )
+                            DownloadStatus.RUNNING -> {
+                                val fraction = if (downloadEp != null && downloadEp.selectedPictureCount > 0) {
+                                    (downloadEp.completedPictureCount.toFloat() / downloadEp.selectedPictureCount).coerceIn(0.05f, 1f)
+                                } else {
+                                    0.15f
+                                }
+                                val downloadingDesc = stringResource(R.string.detail_chapter_downloading)
+                                CircularProgressIndicator(
+                                    progress = { fraction },
+                                    modifier = Modifier.size(18.dp).clearAndSetSemantics { contentDescription = downloadingDesc },
+                                    strokeWidth = 2.5.dp,
+                                )
+                            }
+                            DownloadStatus.QUEUED -> Icon(
+                                Icons.Outlined.Schedule,
+                                stringResource(R.string.detail_chapter_queued),
+                                Modifier.size(20.dp),
+                                tint = colors.onSurfaceVariant,
+                            )
+                            DownloadStatus.PAUSED -> Icon(
+                                Icons.Outlined.PauseCircleOutline,
+                                stringResource(R.string.detail_chapter_paused),
+                                Modifier.size(20.dp),
+                                tint = colors.onSurfaceVariant,
+                            )
+                            DownloadStatus.FAILED -> Icon(
+                                Icons.Filled.Error,
+                                stringResource(R.string.detail_chapter_failed),
+                                Modifier.size(20.dp),
+                                tint = colors.error,
+                            )
+                            null, DownloadStatus.DELETING -> Unit
+                        }
                     }
+                }
+            }
+        }
+        if (canLongPress) {
+            DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                properties = securePopupProperties(focusable = true),
+            ) {
+                if (downloadStatus == DownloadStatus.FAILED && onRetryDownload != null) {
+                    DropdownMenuItem(
+                        text = { Text(retryLabel) },
+                        leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
+                        onClick = { menu = false; onRetryDownload() },
+                    )
+                }
+                if (onRequestDelete != null) {
+                    DropdownMenuItem(
+                        text = { Text(deleteLabel) },
+                        leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+                        onClick = { menu = false; onRequestDelete() },
+                    )
                 }
             }
         }
@@ -1309,11 +1918,19 @@ private fun ReadButton(
     eps: List<Ep>,
     currentEpPages: Int?,
     downloadedEpIds: Set<String>,
+    download: DetailDownloadState,
+    offline: Boolean,
     onRead: (Int, Int) -> Unit,
+    onReadDownloaded: (Int?) -> Unit,
+    onUnavailableChapter: () -> Unit,
+    onRetryChapterDownload: (String) -> Unit,
+    onRequestDeleteChapter: (Ep) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var chapterPicker by rememberSaveable { mutableStateOf(false) }
     val buttonHeight = SplitButtonDefaults.MediumContainerHeight
+    val hasDownloadedChapters = download.downloadedChapterCount > 0 || downloadedEpIds.isNotEmpty()
+    val hasDownloadMarks = download.chapters.isNotEmpty() || downloadedEpIds.isNotEmpty()
     Column(
         modifier
             .fillMaxWidth()
@@ -1324,7 +1941,16 @@ private fun ReadButton(
             modifier = Modifier.fillMaxWidth().height(buttonHeight),
             leadingButton = {
                 SplitButtonDefaults.LeadingButton(
-                    onClick = { if (progress != null) onRead(progress.epOrder, progress.pictureIndex - 1) else onRead(firstEp, 0) },
+                    onClick = {
+                        if (offline) {
+                            onReadDownloaded(null)
+                        } else if (progress != null) {
+                            onRead(progress.epOrder, progress.pictureIndex - 1)
+                        } else {
+                            onRead(firstEp, 0)
+                        }
+                    },
+                    enabled = !offline || hasDownloadedChapters,
                     modifier = Modifier.fillMaxWidth(),
                     shapes = SplitButtonDefaults.leadingButtonShapesFor(buttonHeight),
                     contentPadding = SplitButtonDefaults.leadingButtonContentPaddingFor(buttonHeight),
@@ -1374,15 +2000,48 @@ private fun ReadButton(
                         ep = ep,
                         progress = progress,
                         currentEpPages = currentEpPages,
+                        downloadEp = download.chapters[ep.id],
                         downloaded = ep.id in downloadedEpIds,
-                        showDownloadColumn = downloadedEpIds.isNotEmpty(),
-                        onClick = { onRead(ep.order, 0); chapterPicker = false },
+                        showDownloadColumn = hasDownloadMarks,
+                        offline = offline,
+                        onClick = {
+                            if (offline) onReadDownloaded(ep.order) else onRead(ep.order, 0)
+                            chapterPicker = false
+                        },
+                        onUnavailableClick = onUnavailableChapter,
+                        onRetryDownload = { onRetryChapterDownload(ep.id) },
+                        onRequestDelete = { onRequestDeleteChapter(ep) },
                     )
                 }
             }
             Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
         }
     }
+}
+
+@Composable
+private fun DownloadDeleteDialog(
+    title: String,
+    description: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        properties = secureDialogProperties(),
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(description) },
+        confirmButton = {
+            AppButton(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+            ) { Text(stringResource(R.string.detail_download_delete_confirm)) }
+        },
+        dismissButton = { AppTextButton(onClick = onDismiss) { Text(stringResource(R.string.comics_cancel)) } },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
