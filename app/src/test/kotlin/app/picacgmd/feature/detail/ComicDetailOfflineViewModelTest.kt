@@ -12,6 +12,7 @@ import app.picacgmd.core.network.UserProfile
 import app.picacgmd.testing.MainDispatcherRule
 import app.picacgmd.testing.TestAppEnvironment
 import app.picacgmd.testing.TestPicaServer
+import app.picacgmd.testing.awaitRealTime
 import app.picacgmd.testing.awaitValue
 import app.picacgmd.testing.failureResponse
 import app.picacgmd.testing.respondWith
@@ -25,9 +26,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -167,12 +170,15 @@ internal class ComicDetailOfflineViewModelTest {
             viewModel.state.awaitValue { !it.loading && it.offline }
             assertTrue(messages.isEmpty())
 
+            val firstMessage = async(UnconfinedTestDispatcher(testScheduler)) { viewModel.messages.first() }
             viewModel.load()
-            viewModel.state.awaitValue { !it.retryingOnline && messages.isNotEmpty() }
+            val message = awaitRealTime { firstMessage.await() }
+            viewModel.state.awaitValue { !it.retryingOnline }
             val state = viewModel.state.value
             assertTrue(state.offline)
             assertNull(state.error)
             assertEquals("Stored Comic", state.comic?.title)
+            assertEquals("failure", message)
             assertEquals(listOf("failure"), messages)
         } finally {
             viewModel.viewModelScope.cancel()
