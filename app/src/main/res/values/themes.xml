@@ -7,6 +7,7 @@
         <item name="android:windowBackground">?android:colorBackground</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:backgroundDimAmount">0.32</item>
     </style>
     <style name="Theme.Pica" parent="Theme.Pica.Base" />
     <style name="Theme.Pica.Starting" parent="Theme.SplashScreen">
