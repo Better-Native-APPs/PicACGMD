@@ -175,9 +175,6 @@ data class PicturePage(
 )
 
 @Serializable
-data class ComicCollection(val title: String = "", val comics: List<ComicSimple> = emptyList())
-
-@Serializable
 data class Comment(
     @SerialName("_id") val id: String = "",
     val content: String = "",

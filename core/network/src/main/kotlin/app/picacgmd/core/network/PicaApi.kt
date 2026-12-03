@@ -152,9 +152,6 @@ class PicaApi(
     suspend fun favouriteComics(sort: ComicSort = ComicSort.NEWEST, page: Int = 1): PicaResult<Page<ComicSimple>> =
         fetch("GET", listOf("users", "favourite"), key = "comics", query = listOf("s" to sort.value) + pageQuery(page))
 
-    suspend fun collections(): PicaResult<List<ComicCollection>> =
-        fetch("GET", listOf("collections"), key = "collections")
-
     suspend fun hotKeywords(): PicaResult<List<String>> = fetch("GET", listOf("keywords"), key = "keywords")
 
     suspend fun leaderboard(type: LeaderboardType = LeaderboardType.H24): PicaResult<List<ComicSimple>> =
