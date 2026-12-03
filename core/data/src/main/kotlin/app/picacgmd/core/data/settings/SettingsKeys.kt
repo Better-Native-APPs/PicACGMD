@@ -92,7 +92,8 @@ internal object SettingsKeys {
     val autoDownloadOnFavourite = booleanPreferencesKey("auto_download_on_favourite")
     val autoDownloadWifiOnly = booleanPreferencesKey("auto_download_wifi_only")
     val autoDeleteDownloadOnUnfavourite = booleanPreferencesKey("auto_delete_download_on_unfavourite")
-    val showCommentsInDownloads = booleanPreferencesKey("show_comments_in_downloads")
+    /** Read only: download detail merged into the comic page; the stale value is removed on read, backup and restore. */
+    val legacyShowCommentsInDownloads = booleanPreferencesKey("show_comments_in_downloads")
     val autoPunchIn = booleanPreferencesKey("auto_punch_in")
     val appLockEnabled = booleanPreferencesKey("app_lock_enabled")
     val biometricUnlockEnabled = booleanPreferencesKey("biometric_unlock_enabled")

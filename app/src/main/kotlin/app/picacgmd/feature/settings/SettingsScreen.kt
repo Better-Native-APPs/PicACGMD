@@ -170,7 +170,6 @@ private val SearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsPage.Downloads, "自动化",
         "收藏时自动下载" to "下载全部章节", "自动下载仅限不计流量的网络" to "自动下载也只用 Wi-Fi 等不计流量的网络", "取消收藏时删除下载" to "",
-        "下载详情显示评论" to "需要联网加载",
     )
     add(
         SettingsPage.Downloads, "位置",

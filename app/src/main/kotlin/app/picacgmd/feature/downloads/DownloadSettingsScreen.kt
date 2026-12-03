@@ -211,13 +211,6 @@ fun DownloadSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         { writer.update { setAutoDeleteDownloadOnUnfavourite(it) } },
                     )
                 }
-                row { shapes ->
-                    SettingsSwitchRow(
-                        shapes, "下载详情显示评论", settings.showCommentsInDownloads,
-                        { writer.update { setShowCommentsInDownloads(it) } },
-                        summary = "需要联网加载",
-                    )
-                }
             }
         }
         item {

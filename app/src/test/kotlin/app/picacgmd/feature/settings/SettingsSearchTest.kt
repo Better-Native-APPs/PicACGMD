@@ -132,6 +132,15 @@ class SettingsSearchTest {
         composeRule.onAllNodesWithText("仅影响在线图片，下载为原图", substring = true).assertCountEquals(0)
     }
 
+    @Test
+    fun retiredDownloadCommentsSettingIsNotFoundInSearch() {
+        compose()
+        search("评论")
+        composeRule.onAllNodesWithText("下载详情显示评论").assertCountEquals(0)
+        search("下载详情显示评论")
+        composeRule.onAllNodes(hasText("下载详情显示评论") and !hasSetTextAction()).assertCountEquals(0)
+    }
+
     private fun compose() {
         composeRule.setContent { MaterialTheme { SettingsScreen(onBack = {}, onOpenPage = { opened += it }) } }
     }

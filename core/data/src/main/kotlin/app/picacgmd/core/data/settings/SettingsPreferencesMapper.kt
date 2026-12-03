@@ -95,7 +95,6 @@ internal object SettingsPreferencesMapper {
             autoDownloadOnFavourite = preferences[Keys.autoDownloadOnFavourite] ?: d.autoDownloadOnFavourite,
             autoDownloadWifiOnly = preferences[Keys.autoDownloadWifiOnly] ?: d.autoDownloadWifiOnly,
             autoDeleteDownloadOnUnfavourite = preferences[Keys.autoDeleteDownloadOnUnfavourite] ?: d.autoDeleteDownloadOnUnfavourite,
-            showCommentsInDownloads = preferences[Keys.showCommentsInDownloads] ?: d.showCommentsInDownloads,
             autoPunchIn = preferences[Keys.autoPunchIn] ?: d.autoPunchIn,
             appLockEnabled = preferences[Keys.appLockEnabled] ?: d.appLockEnabled,
             biometricUnlockEnabled = preferences[Keys.biometricUnlockEnabled] ?: d.biometricUnlockEnabled,

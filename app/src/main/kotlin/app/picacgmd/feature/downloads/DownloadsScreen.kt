@@ -32,19 +32,31 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.DownloadDone
+import androidx.compose.material.icons.outlined.Downloading
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -62,6 +74,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -82,18 +95,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.picacgmd.core.data.db.DownloadComic
 import app.picacgmd.core.data.db.DownloadStatus
 import app.picacgmd.core.designsystem.component.AppButton
@@ -107,34 +121,34 @@ import app.picacgmd.core.designsystem.component.LoadingState
 import app.picacgmd.core.designsystem.component.SelectionMark
 import app.picacgmd.core.designsystem.component.SelectionTopAppBar
 import app.picacgmd.core.designsystem.component.StatusPane
+import app.picacgmd.core.designsystem.theme.PicaTheme
 import app.picacgmd.core.domain.download.DownloadManager
 import app.picacgmd.core.domain.download.DownloadManagerOwner
 import app.picacgmd.core.domain.download.DownloadProgress
+import app.picacgmd.core.domain.download.DownloadStorageProblem
 import app.picacgmd.core.domain.download.DownloadedFileLocation
 import app.picacgmd.di.LocalAppContainer
 import app.picacgmd.feature.bookshelf.ToolbarAction
-import app.picacgmd.feature.bookshelf.ViewSwitcher
 import app.picacgmd.feature.bookshelf.safeImageUrl
 import app.picacgmd.feature.settings.formatBytes
+import java.text.Collator
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.Collator
-import java.util.Locale
 
-private enum class DownloadTab(val label: String) { Active("进行中"), Done("已完成"), Failed("失败") }
 private enum class DoneSort(val label: String) { Recent("最近下载"), Title("按名称"), Size("按大小") }
 
-private val DownloadComic.tab: DownloadTab?
-    get() = when (status) {
-        DownloadStatus.QUEUED, DownloadStatus.RUNNING, DownloadStatus.PAUSED -> DownloadTab.Active
-        DownloadStatus.DONE -> DownloadTab.Done
-        DownloadStatus.FAILED -> DownloadTab.Failed
-        DownloadStatus.DELETING -> null
-    }
+private fun DownloadStatus.unfinishedRank(): Int = when (this) {
+    DownloadStatus.FAILED -> 0
+    DownloadStatus.RUNNING -> 1
+    DownloadStatus.QUEUED -> 2
+    DownloadStatus.PAUSED -> 3
+    DownloadStatus.DONE, DownloadStatus.DELETING -> 4
+}
 
 /** Reads the application-owned download manager (it survives process death for WorkManager). */
 @Composable
@@ -144,10 +158,9 @@ internal fun rememberDownloadManager(): DownloadManager {
 }
 
 /**
- * Downloads tab (boards 18 / 19): 进行中 / 已完成 / 失败 with an engine card, per-comic progress and
- * actions, plus multi-select deletion of finished comics. Rows open local detail through
- * [onOpenDetail]; [onReadDownloaded] is the quick-read menu action. [onOpenSettings] opens [DownloadSettingsScreen]; [onBrowse] is the empty-state
- * exit to 发现.
+ * Unified downloads list: unfinished comics stay at the top ahead of finished comics, each row
+ * displays its live status and primary action, and a single contextual status card appears at the
+ * top only while something is running, waiting, paused, failed, or the storage location is invalid.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -163,23 +176,62 @@ fun DownloadsScreen(
     val snackbar = remember { SnackbarHostState() }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    val search = query.trim()
-    val comics by remember(manager, search) { manager.observeQueue(search = search) }
-        .collectAsStateWithLifecycle(initialValue = null)
-    var tabName by rememberSaveable { mutableStateOf<String?>(null) }
+    var folder by rememberSaveable { mutableStateOf<String?>(null) }
+    var sortName by rememberSaveable { mutableStateOf(DoneSort.Recent.name) }
     var selection by rememberSaveable { mutableStateOf(emptySet<String>()) }
     var pendingDelete by remember { mutableStateOf<List<DownloadComic>?>(null) }
     var menu by remember { mutableStateOf(false) }
+    var sortMenu by remember { mutableStateOf(false) }
 
-    val all = comics.orEmpty()
-    val byTab = remember(comics) { all.groupBy { it.tab } }
-    val defaultTab = when {
-        !byTab[DownloadTab.Active].isNullOrEmpty() -> DownloadTab.Active
-        !byTab[DownloadTab.Failed].isNullOrEmpty() && byTab[DownloadTab.Done].isNullOrEmpty() -> DownloadTab.Failed
-        else -> DownloadTab.Done
+    val search = query.trim()
+    val comics by remember(manager, search) { manager.observeQueue(search = search) }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val storageProblem by manager.storageProblem.collectAsStateWithLifecycle()
+    val failedPictureCounts by remember(manager) { manager.observeFailedPictureCounts() }
+        .collectAsStateWithLifecycle(initialValue = emptyMap())
+    // The engine re-measures speed every 250 ms; one refresh per second keeps the display live
+    // without waking the screen four times a second for long queues.
+    val progressUpdates = remember(manager) { manager.progress.transform { emit(it); delay(1_000) } }
+    @SuppressLint("StateFlowValueCalledInComposition") // Only the initial value; later updates come from the flow.
+    val firstProgress = manager.progress.value
+    val progress by progressUpdates.collectAsStateWithLifecycle(firstProgress)
+    val waitingForUnmetered by manager.waitingForUnmetered
+        .collectAsStateWithLifecycle(initialValue = progress.waitingForUnmetered)
+
+    val all = remember(comics) { comics.orEmpty().filter { it.status != DownloadStatus.DELETING } }
+    val folders = remember(all) { all.map { it.folder }.filter { it.isNotBlank() }.distinct().sorted() }
+    val sort = DoneSort.valueOf(sortName)
+    val collator = remember { Collator.getInstance(Locale.CHINA) }
+    val visible = remember(all, folder, sort) {
+        val filtered = all.filter { folder == null || it.folder == folder }
+        val unfinished = filtered
+            .filter { it.status != DownloadStatus.DONE }
+            .sortedBy { it.status.unfinishedRank() }
+        val done = filtered
+            .filter { it.status == DownloadStatus.DONE }
+            .let { list ->
+                when (sort) {
+                    DoneSort.Recent -> list.sortedByDescending { it.completedAt ?: it.updatedAt }
+                    DoneSort.Title -> list.sortedWith { a, b -> collator.compare(a.title, b.title) }
+                    DoneSort.Size -> list.sortedByDescending { it.downloadedBytes }
+                }
+            }
+        unfinished + done
     }
-    val tab = tabName?.let(DownloadTab::valueOf) ?: defaultTab
+
+    val hasActive = remember(all) { all.any { it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED } }
+    val hasPaused = remember(all) { all.any { it.status == DownloadStatus.PAUSED } }
+    val failedComics = remember(all) { all.filter { it.status == DownloadStatus.FAILED } }
+    val hasFailed = failedComics.isNotEmpty()
     val selecting = selection.isNotEmpty()
+
+    LaunchedEffect(all) {
+        if (selection.isNotEmpty()) {
+            val present = all.mapTo(mutableSetOf()) { it.comicId }
+            val pruned = selection.intersect(present)
+            if (pruned.size != selection.size) selection = pruned
+        }
+    }
 
     fun act(failure: String = "操作失败", block: suspend DownloadManager.() -> Unit) {
         scope.launch {
@@ -193,7 +245,6 @@ fun DownloadsScreen(
         }
     }
 
-    DownloadStorageNotice(manager, snackbar)
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { act("检查下载位置失败") { validateDownloadLocation() } }
 
     BackHandler(enabled = selecting) { selection = emptySet() }
@@ -223,7 +274,7 @@ fun DownloadsScreen(
                     2 -> SelectionTopAppBar(
                         count = selection.size,
                         onClearSelection = { selection = emptySet() },
-                        onSelectAll = { selection = byTab[DownloadTab.Done].orEmpty().map { it.comicId }.toSet() },
+                        onSelectAll = { selection = visible.map { it.comicId }.toSet() },
                     )
                     1 -> TopAppBar(
                         title = {
@@ -232,41 +283,60 @@ fun DownloadsScreen(
                             OutlinedTextField(
                                 value = query,
                                 onValueChange = { query = it },
-                                placeholder = { Text("搜索已下载漫画") },
+                                placeholder = { Text("搜索下载的漫画") },
                                 singleLine = true,
+                                trailingIcon = if (query.isNotEmpty()) {
+                                    {
+                                        AppIconButton(onClick = { query = "" }) {
+                                            Icon(Icons.Outlined.Close, contentDescription = "清除搜索")
+                                        }
+                                    }
+                                } else null,
                                 shape = MaterialTheme.shapes.extraLarge,
                                 modifier = Modifier.fillMaxWidth().padding(end = 8.dp).focusRequester(focus),
                             )
                         },
                         navigationIcon = {
-                            AppIconButton(onClick = { searching = false; query = "" }) { Icon(Icons.Outlined.Close, contentDescription = "关闭搜索") }
+                            AppIconButton(onClick = { searching = false; query = "" }) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "关闭搜索")
+                            }
                         },
                     )
                     else -> TopAppBar(
                         title = { Text("下载") },
                         scrollBehavior = scrollBehavior,
                         actions = {
-                            AppIconButton(onClick = { searching = true }) { Icon(Icons.Outlined.Search, contentDescription = "搜索") }
-                            AppIconButton(onClick = onOpenSettings) { Icon(Icons.Outlined.Settings, contentDescription = "下载设置") }
+                            AppIconButton(onClick = { searching = true }) {
+                                Icon(Icons.Outlined.Search, contentDescription = "搜索")
+                            }
+                            AppIconButton(onClick = onOpenSettings) {
+                                Icon(Icons.Outlined.Settings, contentDescription = "下载设置")
+                            }
                             Box {
-                                AppIconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "更多操作") }
-                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, properties = securePopupProperties(focusable = true)) {
+                                AppIconButton(onClick = { menu = true }) {
+                                    Icon(Icons.Outlined.MoreVert, contentDescription = "更多操作")
+                                }
+                                DropdownMenu(
+                                    expanded = menu,
+                                    onDismissRequest = { menu = false },
+                                    properties = securePopupProperties(focusable = true),
+                                ) {
                                     DropdownMenuItem(
                                         text = { Text("全部暂停") },
                                         leadingIcon = { Icon(Icons.Outlined.Pause, null) },
-                                        enabled = !byTab[DownloadTab.Active].isNullOrEmpty(),
+                                        enabled = hasActive,
                                         onClick = { menu = false; act { pauseAll() } },
                                     )
                                     DropdownMenuItem(
                                         text = { Text("全部继续") },
                                         leadingIcon = { Icon(Icons.Outlined.PlayArrow, null) },
-                                        enabled = byTab[DownloadTab.Active].orEmpty().any { it.status == DownloadStatus.PAUSED },
+                                        enabled = hasPaused,
                                         onClick = { menu = false; act { resumeAll() } },
                                     )
                                     DropdownMenuItem(
                                         text = { Text("全部重试") },
                                         leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
-                                        enabled = !byTab[DownloadTab.Failed].isNullOrEmpty(),
+                                        enabled = hasFailed,
                                         onClick = { menu = false; act { retryFailed() } },
                                     )
                                 }
@@ -278,82 +348,114 @@ fun DownloadsScreen(
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
+        val topCard = resolveTopStatusCard(
+            storageProblem = storageProblem,
+            hasActive = hasActive,
+            waitingForUnmetered = waitingForUnmetered,
+            hasPaused = hasPaused,
+            failedComics = failedComics,
+            failedPictureCounts = failedPictureCounts,
+            progress = progress,
+        )
         Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             Column(Modifier.fillMaxSize()) {
                 when {
                     comics == null -> LoadingState(Modifier.fillMaxSize())
-                    all.isEmpty() && query.isNotBlank() -> EmptyState(
-                        title = "未找到「${query.trim()}」",
+                    all.isEmpty() && search.isNotBlank() -> EmptyState(
+                        title = "未找到「$search」",
                         description = null,
                         icon = Icons.Outlined.Search,
                         shape = MaterialShapes.Clover8Leaf,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    all.isEmpty() -> DownloadsEmpty(onBrowse, Modifier.fillMaxSize())
+                    all.isEmpty() -> {
+                        if (topCard != null) {
+                            DownloadsStatusCard(
+                                state = topCard,
+                                onOpenSettings = onOpenSettings,
+                                onPauseAll = { act { pauseAll() } },
+                                onResumeAll = { act { resumeAll() } },
+                                onRetryAll = { act { retryFailed() } },
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                        }
+                        DownloadsEmpty(onBrowse, Modifier.weight(1f).fillMaxWidth())
+                    }
                     else -> {
-                        ViewSwitcher(
-                            options = DownloadTab.entries,
-                            selected = tab,
-                            onSelect = {
-                                tabName = it.name
-                                selection = emptySet()
-                            },
-                            label = { "${it.label} ${byTab[it].orEmpty().size}" },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        val contentPadding = PaddingValues(
+                            bottom = padding.calculateBottomPadding() + if (selecting) 112.dp else 24.dp,
                         )
-                        val enterSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-                        val exitSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-                        AnimatedContent(
-                            targetState = tab,
-                            transitionSpec = { fadeIn(enterSpec) togetherWith fadeOut(exitSpec) },
-                            label = "downloadTab",
-                            modifier = Modifier.weight(1f),
-                        ) { current ->
-                            val items = byTab[current].orEmpty()
-                            val bottom = PaddingValues(bottom = padding.calculateBottomPadding() + 24.dp)
-                            // Room for the batch toolbar so the last row can clear it; the shelf lists reserve the same.
-                            val doneBottom = if (selecting && tab == DownloadTab.Done) {
-                                PaddingValues(bottom = padding.calculateBottomPadding() + 112.dp)
-                            } else {
-                                bottom
+                        LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
+                            item(key = "downloads_chips") {
+                                SortAndFolderBar(
+                                    sort = sort,
+                                    sortMenu = sortMenu,
+                                    onSortMenuChange = { sortMenu = it },
+                                    onSortSelect = { sortName = it.name; sortMenu = false },
+                                    folders = folders,
+                                    selectedFolder = folder,
+                                    onFolderSelect = { folder = it },
+                                )
                             }
-                            when (current) {
-                                DownloadTab.Active -> ActiveList(
-                                    items = items,
-                                    manager = manager,
-                                    contentPadding = bottom,
-                                    onPause = { id -> act { pause(id) } },
-                                    onResume = { id -> act { resume(id) } },
-                                    onRemove = { comic -> pendingDelete = listOf(comic) },
-                                    onPauseAll = { act { pauseAll() } },
-                                    onResumeAll = { act { resumeAll() } },
-                                    onOpenDetail = onOpenDetail,
-                                )
-                                DownloadTab.Done -> DoneList(
-                                    items = items,
-                                    selection = selection,
-                                    contentPadding = doneBottom,
-                                    onToggle = { id -> selection = if (id in selection) selection - id else selection + id },
-                                    onOpen = onReadDownloaded,
-                                    onOpenDetail = onOpenDetail,
-                                    onDelete = { comic -> pendingDelete = listOf(comic) },
-                                )
-                                DownloadTab.Failed -> FailedList(
-                                    items = items,
-                                    contentPadding = bottom,
-                                    onRetry = { id -> act { retryFailed(id) } },
-                                    onRetryAll = { act { retryFailed() } },
-                                    onRemove = { comic -> pendingDelete = listOf(comic) },
-                                    onOpenDetail = onOpenDetail,
-                                )
+                            if (topCard != null) {
+                                item(key = "downloads_status_card") {
+                                    DownloadsStatusCard(
+                                        state = topCard,
+                                        onOpenSettings = onOpenSettings,
+                                        onPauseAll = { act { pauseAll() } },
+                                        onResumeAll = { act { resumeAll() } },
+                                        onRetryAll = { act { retryFailed() } },
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            if (visible.isEmpty()) {
+                                item(key = "downloads_filter_empty") {
+                                    EmptyState(
+                                        title = "该文件夹下暂无下载",
+                                        description = null,
+                                        icon = Icons.Outlined.Folder,
+                                        shape = MaterialShapes.Clover8Leaf,
+                                        modifier = Modifier.fillParentMaxHeight(0.75f).fillMaxWidth(),
+                                    )
+                                }
+                            } else {
+                                items(visible, key = { it.comicId }) { comic ->
+                                    val isSelected = comic.comicId in selection
+                                    UnifiedDownloadRow(
+                                        comic = comic,
+                                        waitingForUnmetered = waitingForUnmetered,
+                                        failedPictures = failedPictureCounts[comic.comicId] ?: 0,
+                                        selecting = selecting,
+                                        selected = isSelected,
+                                        modifier = Modifier.animateItem().then(
+                                            if (selecting) Modifier.semantics { selected = isSelected } else Modifier,
+                                        ),
+                                        onClick = {
+                                            if (selecting) {
+                                                selection = if (isSelected) selection - comic.comicId else selection + comic.comicId
+                                            } else {
+                                                onOpenDetail(comic.comicId)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            selection = if (isSelected) selection - comic.comicId else selection + comic.comicId
+                                        },
+                                        onPause = { act { pause(comic.comicId) } },
+                                        onResume = { act { resume(comic.comicId) } },
+                                        onRetry = { act { retryFailed(comic.comicId) } },
+                                        onRead = { onReadDownloaded(comic.comicId) },
+                                        onSelect = { selection = selection + comic.comicId },
+                                        onDelete = { pendingDelete = listOf(comic) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-            // SPEC §18/§23: batch actions live in the floating toolbar, the app bar keeps the count.
             AnimatedVisibility(
-                visible = selecting && tab == DownloadTab.Done,
+                visible = selecting,
                 enter = fadeIn(motion.fastEffectsSpec()),
                 exit = fadeOut(motion.fastEffectsSpec()),
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = padding.calculateBottomPadding() + 20.dp),
@@ -395,6 +497,468 @@ fun DownloadsScreen(
             },
             dismissButton = { AppTextButton(onClick = { pendingDelete = null }) { Text("取消") } },
         )
+    }
+}
+
+private sealed interface TopStatusCardState {
+    data class StorageProblem(val problem: DownloadStorageProblem) : TopStatusCardState
+    data class Downloading(val progress: DownloadProgress, val throttled: Boolean) : TopStatusCardState
+    data object WaitingForUnmetered : TopStatusCardState
+    data object Paused : TopStatusCardState
+    data class Failed(val comicCount: Int, val pictureCount: Int) : TopStatusCardState
+}
+
+private fun resolveTopStatusCard(
+    storageProblem: DownloadStorageProblem?,
+    hasActive: Boolean,
+    waitingForUnmetered: Boolean,
+    hasPaused: Boolean,
+    failedComics: List<DownloadComic>,
+    failedPictureCounts: Map<String, Int>,
+    progress: DownloadProgress,
+): TopStatusCardState? = when {
+    storageProblem != null -> TopStatusCardState.StorageProblem(storageProblem)
+    hasActive && !waitingForUnmetered -> TopStatusCardState.Downloading(
+        progress = progress,
+        throttled = progress.effectiveThreads < progress.configuredThreads,
+    )
+    hasActive && waitingForUnmetered -> TopStatusCardState.WaitingForUnmetered
+    hasPaused -> TopStatusCardState.Paused
+    failedComics.isNotEmpty() -> TopStatusCardState.Failed(
+        comicCount = failedComics.size,
+        pictureCount = failedComics.sumOf { failedPictureCounts[it.comicId] ?: 0 },
+    )
+    else -> null
+}
+
+@Composable
+private fun SortAndFolderBar(
+    sort: DoneSort,
+    sortMenu: Boolean,
+    onSortMenuChange: (Boolean) -> Unit,
+    onSortSelect: (DoneSort) -> Unit,
+    folders: List<String>,
+    selectedFolder: String?,
+    onFolderSelect: (String?) -> Unit,
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        item(key = "sort_chip") {
+            Box {
+                FilterChip(
+                    selected = false,
+                    onClick = { onSortMenuChange(true) },
+                    label = { Text(sort.label) },
+                    leadingIcon = {
+                        Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                    trailingIcon = {
+                        Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                )
+                DropdownMenu(
+                    expanded = sortMenu,
+                    onDismissRequest = { onSortMenuChange(false) },
+                    properties = securePopupProperties(focusable = true),
+                ) {
+                    DoneSort.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option.label) },
+                            leadingIcon = {
+                                if (option == sort) {
+                                    Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                } else {
+                                    Spacer(Modifier.size(18.dp))
+                                }
+                            },
+                            onClick = { onSortSelect(option) },
+                        )
+                    }
+                }
+            }
+        }
+        if (folders.isNotEmpty()) {
+            item(key = "folder_all") {
+                FilterChip(
+                    selected = selectedFolder == null,
+                    onClick = { onFolderSelect(null) },
+                    label = { Text("全部文件夹") },
+                )
+            }
+            items(folders, key = { "folder_$it" }) { name ->
+                FilterChip(
+                    selected = selectedFolder == name,
+                    onClick = { onFolderSelect(if (selectedFolder == name) null else name) },
+                    label = { Text(name) },
+                    leadingIcon = { Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun DownloadsStatusCard(
+    state: TopStatusCardState,
+    onOpenSettings: () -> Unit,
+    onPauseAll: () -> Unit,
+    onResumeAll: () -> Unit,
+    onRetryAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val container: Color
+    val content: Color
+    val badgeContainer: Color
+    val badgeContent: Color
+    val badgeIcon: ImageVector
+    val title: String
+    val subtitle: String
+
+    when (state) {
+        is TopStatusCardState.StorageProblem -> {
+            container = colors.errorContainer
+            content = colors.onErrorContainer
+            badgeContainer = colors.error
+            badgeContent = colors.onError
+            badgeIcon = Icons.Outlined.FolderOff
+            title = "下载目录授权已失效"
+            subtitle = when {
+                state.problem.newDownloadsUseAppStorage && state.problem.unreadableDownloads > 0 ->
+                    "新下载会存到应用内部存储，${state.problem.unreadableDownloads} 本需重新授权"
+                state.problem.newDownloadsUseAppStorage -> "新下载会存到应用内部存储"
+                else -> "${state.problem.unreadableDownloads} 本下载目录无法读取，请重新授权"
+            }
+        }
+        is TopStatusCardState.Downloading -> {
+            val speed = "${context.formatBytes(state.progress.bytesPerSecond)}/s"
+            if (state.throttled) {
+                container = colors.tertiaryContainer
+                content = colors.onTertiaryContainer
+                badgeContainer = colors.tertiary
+                badgeContent = colors.onTertiary
+                badgeIcon = Icons.Outlined.Speed
+                title = "服务器限流 · $speed"
+                subtitle = "当前 ${state.progress.effectiveThreads} 个线程 · 已设 ${state.progress.configuredThreads} 个"
+            } else {
+                container = colors.primaryContainer
+                content = colors.onPrimaryContainer
+                badgeContainer = colors.primary
+                badgeContent = colors.onPrimary
+                badgeIcon = Icons.Outlined.Download
+                title = "下载中 · $speed"
+                subtitle = buildString {
+                    append("${state.progress.effectiveThreads} 个线程 · 剩余 ${state.progress.remainingPictures} 张")
+                    eta(state.progress)?.let { append(" · 约 $it") }
+                }
+            }
+        }
+        TopStatusCardState.WaitingForUnmetered -> {
+            container = colors.surfaceContainerHighest
+            content = colors.onSurface
+            badgeContainer = colors.surfaceContainerLow
+            badgeContent = colors.onSurfaceVariant
+            badgeIcon = Icons.Outlined.WifiOff
+            title = "等待不计流量的网络"
+            subtitle = "连接不计流量的网络后自动继续"
+        }
+        TopStatusCardState.Paused -> {
+            container = colors.surfaceContainerHighest
+            content = colors.onSurface
+            badgeContainer = colors.surfaceContainerLow
+            badgeContent = colors.onSurfaceVariant
+            badgeIcon = Icons.Outlined.Pause
+            title = "已暂停"
+            subtitle = "点按继续全部下载"
+        }
+        is TopStatusCardState.Failed -> {
+            container = colors.errorContainer
+            content = colors.onErrorContainer
+            badgeContainer = colors.error
+            badgeContent = colors.onError
+            badgeIcon = Icons.Outlined.ErrorOutline
+            title = if (state.pictureCount > 0) {
+                "${state.comicCount} 本下载失败 · ${state.pictureCount} 张"
+            } else {
+                "${state.comicCount} 本下载失败"
+            }
+            subtitle = "请检查网络或切换分流"
+        }
+    }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Static cookie badge so long queues do not redraw on every vsync.
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .background(badgeContainer, MaterialShapes.Cookie9Sided.toShape()),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(badgeIcon, contentDescription = null, tint = badgeContent, modifier = Modifier.size(22.dp))
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = content.copy(alpha = 0.82f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            when (state) {
+                is TopStatusCardState.StorageProblem -> AppButton(
+                    onClick = onOpenSettings,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
+                ) { Text("去设置") }
+                is TopStatusCardState.Downloading -> AppFilledIconButton(
+                    onClick = onPauseAll,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = if (state.throttled) colors.tertiary else colors.primary,
+                        contentColor = if (state.throttled) colors.onTertiary else colors.onPrimary,
+                    ),
+                ) { Icon(Icons.Outlined.Pause, contentDescription = "全部暂停") }
+                TopStatusCardState.WaitingForUnmetered -> AppFilledIconButton(
+                    onClick = onPauseAll,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
+                    ),
+                ) { Icon(Icons.Outlined.Pause, contentDescription = "全部暂停") }
+                TopStatusCardState.Paused -> AppFilledIconButton(
+                    onClick = onResumeAll,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
+                    ),
+                ) { Icon(Icons.Outlined.PlayArrow, contentDescription = "全部继续") }
+                is TopStatusCardState.Failed -> AppButton(
+                    onClick = onRetryAll,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
+                ) { Text("全部重试") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun UnifiedDownloadRow(
+    comic: DownloadComic,
+    waitingForUnmetered: Boolean,
+    failedPictures: Int,
+    selecting: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRetry: () -> Unit,
+    onRead: () -> Unit,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val successColor = PicaTheme.extendedColors.success
+    val cover = rememberCover(comic)
+    val waiting = waitingForUnmetered && (comic.status == DownloadStatus.RUNNING || comic.status == DownloadStatus.QUEUED)
+    var rowMenu by remember { mutableStateOf(false) }
+
+    val statusIcon: ImageVector
+    val statusIconTint: Color
+    val statusTextColor: Color
+    val statusText: String
+    when {
+        waiting -> {
+            statusIcon = Icons.Outlined.WifiOff
+            statusIconTint = colors.onSurfaceVariant
+            statusTextColor = colors.onSurfaceVariant
+            statusText = if (comic.selectedEpCount > 0) {
+                "等待不计流量的网络 · ${comic.completedEpCount}/${comic.selectedEpCount} 话"
+            } else {
+                "等待不计流量的网络"
+            }
+        }
+        comic.status == DownloadStatus.RUNNING -> {
+            statusIcon = Icons.Outlined.Downloading
+            statusIconTint = colors.primary
+            statusTextColor = colors.primary
+            statusText = if (comic.selectedPictureCount > 0) {
+                "下载中 · ${comic.completedEpCount}/${comic.selectedEpCount} 话 · ${comic.completedPictureCount}/${comic.selectedPictureCount} 张"
+            } else {
+                "正在读取章节"
+            }
+        }
+        comic.status == DownloadStatus.QUEUED -> {
+            statusIcon = Icons.Outlined.Schedule
+            statusIconTint = colors.onSurfaceVariant
+            statusTextColor = colors.onSurfaceVariant
+            statusText = if (comic.selectedEpCount > 0) "排队中 · ${comic.selectedEpCount} 话" else "排队中 · 正在读取章节"
+        }
+        comic.status == DownloadStatus.PAUSED -> {
+            statusIcon = Icons.Outlined.PauseCircle
+            statusIconTint = colors.onSurfaceVariant
+            statusTextColor = colors.onSurfaceVariant
+            statusText = when {
+                comic.selectedPictureCount > 0 ->
+                    "已暂停 · ${comic.completedEpCount}/${comic.selectedEpCount} 话 · ${comic.completedPictureCount}/${comic.selectedPictureCount} 张"
+                comic.selectedEpCount > 0 ->
+                    "已暂停 · ${comic.completedEpCount}/${comic.selectedEpCount} 话"
+                else -> "已暂停"
+            }
+        }
+        comic.status == DownloadStatus.FAILED -> {
+            statusIcon = Icons.Filled.Error
+            statusIconTint = colors.error
+            statusTextColor = colors.error
+            val reason = comic.error?.takeIf { it.isNotBlank() }
+            statusText = when {
+                failedPictures > 0 && reason != null -> "$failedPictures 张失败 · $reason"
+                failedPictures > 0 -> "$failedPictures 张失败"
+                reason != null -> "下载失败 · $reason"
+                else -> "下载失败"
+            }
+        }
+        else -> {
+            statusIcon = Icons.Outlined.DownloadDone
+            statusIconTint = successColor
+            statusTextColor = colors.onSurfaceVariant
+            statusText = "${comic.completedEpCount} 话 · ${context.formatBytes(comic.downloadedBytes)}"
+        }
+    }
+
+    val container = if (selected) colors.secondaryContainer else Color.Transparent
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(MaterialTheme.shapes.large)
+            .background(container)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(start = 8.dp, end = if (selecting) 12.dp else 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DownloadCover(coverUrl = cover, selecting = selecting, selected = selected)
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = if (selecting) 0.dp else 4.dp)) {
+            Text(
+                comic.title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (comic.author.isNotBlank()) {
+                Text(
+                    comic.author,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                modifier = Modifier.padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(statusIcon, contentDescription = null, tint = statusIconTint, modifier = Modifier.size(16.dp))
+                Text(
+                    statusText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = statusTextColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            when {
+                waiting -> {
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(progress = { comic.fraction() }, modifier = Modifier.fillMaxWidth())
+                }
+                comic.status == DownloadStatus.RUNNING -> {
+                    Spacer(Modifier.height(6.dp))
+                    // Still wave: avoids redrawing every frame while a download stays active.
+                    LinearWavyProgressIndicator(
+                        progress = { comic.fraction() },
+                        modifier = Modifier.fillMaxWidth(),
+                        waveSpeed = 0.dp,
+                    )
+                }
+                comic.status == DownloadStatus.PAUSED -> {
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(progress = { comic.fraction() }, modifier = Modifier.fillMaxWidth())
+                }
+                comic.status == DownloadStatus.FAILED -> {
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { comic.fraction() },
+                        color = colors.error,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                else -> Unit
+            }
+        }
+        if (!selecting) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                when {
+                    waiting || comic.status == DownloadStatus.RUNNING -> AppFilledTonalIconButton(onClick = onPause) {
+                        Icon(Icons.Outlined.Pause, contentDescription = "暂停")
+                    }
+                    comic.status == DownloadStatus.PAUSED -> OutlinedIconButton(
+                        onClick = onResume,
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = "继续")
+                    }
+                    comic.status == DownloadStatus.FAILED -> AppFilledTonalIconButton(onClick = onRetry) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = "重试")
+                    }
+                    else -> Unit
+                }
+                Box {
+                    AppIconButton(onClick = { rowMenu = true }) {
+                        Icon(Icons.Outlined.MoreVert, contentDescription = "更多操作")
+                    }
+                    DropdownMenu(
+                        expanded = rowMenu,
+                        onDismissRequest = { rowMenu = false },
+                        properties = securePopupProperties(focusable = true),
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("阅读") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = null) },
+                            enabled = comic.completedEpCount > 0 || comic.status == DownloadStatus.DONE,
+                            onClick = { rowMenu = false; onRead() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("多选") },
+                            leadingIcon = { Icon(Icons.Outlined.Checklist, contentDescription = null) },
+                            onClick = { rowMenu = false; onSelect() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("删除") },
+                            leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+                            onClick = { rowMenu = false; onDelete() },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -448,239 +1012,6 @@ internal fun DownloadStorageNotice(manager: DownloadManager, snackbar: SnackbarH
 private fun DownloadComic.fraction(): Float =
     if (selectedPictureCount <= 0) 0f else (completedPictureCount.toFloat() / selectedPictureCount).coerceIn(0f, 1f)
 
-private fun DownloadComic.progressText(): String = when {
-    selectedPictureCount <= 0 && status == DownloadStatus.QUEUED -> "排队中 · 正在读取章节"
-    selectedPictureCount <= 0 -> "正在读取章节"
-    else -> "$completedEpCount/$selectedEpCount 话 · $completedPictureCount/$selectedPictureCount 张"
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun EngineCard(
-    manager: DownloadManager,
-    running: Boolean,
-    hasPaused: Boolean,
-    onPauseAll: () -> Unit,
-    onResumeAll: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    // The engine re-measures speed every 250 ms. One refresh a second still reads as live and stops
-    // the card from waking the screen four times a second for the whole queue; the latest value wins.
-    val progressUpdates = remember(manager) { manager.progress.transform { emit(it); delay(1_000) } }
-    @SuppressLint("StateFlowValueCalledInComposition") // Only the starting value; the flow delivers every later one.
-    val firstProgress = manager.progress.value
-    val progress by progressUpdates.collectAsStateWithLifecycle(firstProgress)
-    val waitingForUnmetered by manager.waitingForUnmetered.collectAsStateWithLifecycle(initialValue = progress.waitingForUnmetered)
-    val waiting = running && waitingForUnmetered
-    val context = LocalContext.current
-    val colors = MaterialTheme.colorScheme
-    val throttled = running && progress.effectiveThreads < progress.configuredThreads
-    val container = when {
-        waiting -> colors.surfaceContainerHighest
-        throttled -> colors.tertiaryContainer
-        running -> colors.primaryContainer
-        else -> colors.surfaceContainerHigh
-    }
-    val content = when {
-        waiting -> colors.onSurfaceVariant
-        throttled -> colors.onTertiaryContainer
-        running -> colors.onPrimaryContainer
-        else -> colors.onSurfaceVariant
-    }
-    val speed = "${context.formatBytes(progress.bytesPerSecond)}/s"
-    val title = when {
-        waiting -> "等待不计流量的网络"
-        throttled -> "服务器限流 · $speed"
-        running -> "下载中 · $speed"
-        hasPaused -> "已暂停"
-        else -> "排队中"
-    }
-    val subtitle = when {
-        waiting -> "连接不计流量的网络后自动继续"
-        throttled -> "当前 ${progress.effectiveThreads} 个线程 · 已设 ${progress.configuredThreads} 个"
-        running -> buildString {
-            append("${progress.effectiveThreads} 个线程 · 剩余 ${progress.remainingPictures} 张")
-            eta(progress)?.let { append(" · 约 $it") }
-        }
-        hasPaused -> "点按继续全部下载"
-        else -> "${progress.configuredThreads} 个线程"
-    }
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
-    ) {
-        Row(Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                if (running && !waiting) {
-                    // A still cookie badge, not the morphing LoadingIndicator: a queue can run for an
-                    // hour, and the morph asked for a new frame on every vsync the whole time.
-                    // The engine's picture total only covers chapters resolved so far, so a ring
-                    // would refill to 100% after every chapter; the subtitle carries the numbers.
-                    Box(
-                        Modifier.size(32.dp).background(content, MaterialShapes.Cookie9Sided.toShape()),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Outlined.Download, contentDescription = null, tint = container, modifier = Modifier.size(20.dp))
-                    }
-                } else {
-                    Icon(if (waiting) Icons.Outlined.WifiOff else Icons.Outlined.Pause, contentDescription = null)
-                }
-            }
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall)
-            }
-            AppFilledIconButton(
-                onClick = if (running || !hasPaused) onPauseAll else onResumeAll,
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = content, contentColor = container),
-            ) {
-                val pause = running || !hasPaused
-                Icon(
-                    if (pause) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                    contentDescription = if (pause) "全部暂停" else "全部继续",
-                )
-            }
-        }
-    }
-}
-
-private fun eta(progress: DownloadProgress): String? {
-    if (progress.bytesPerSecond <= 0 || progress.completedPictures <= 0) return null
-    val average = progress.downloadedBytes / progress.completedPictures
-    val seconds = progress.remainingPictures * average / progress.bytesPerSecond
-    return when {
-        seconds < 60 -> "不到 1 分钟"
-        seconds < 3_600 -> "${seconds / 60} 分钟"
-        else -> "${seconds / 3_600} 小时 ${(seconds % 3_600) / 60} 分"
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun ActiveList(
-    items: List<DownloadComic>,
-    manager: DownloadManager,
-    contentPadding: PaddingValues,
-    onPause: (String) -> Unit,
-    onResume: (String) -> Unit,
-    onRemove: (DownloadComic) -> Unit,
-    onPauseAll: () -> Unit,
-    onResumeAll: () -> Unit,
-    onOpenDetail: (String) -> Unit,
-) {
-    if (items.isEmpty()) {
-        EmptyState(
-            title = "暂无进行中的下载",
-            description = null,
-            icon = Icons.Outlined.Download,
-            shape = MaterialShapes.Sunny,
-            modifier = Modifier.fillMaxSize(),
-        )
-        return
-    }
-    val running = items.any { it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED }
-    val hasPaused = items.any { it.status == DownloadStatus.PAUSED }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
-        item {
-            EngineCard(
-                manager = manager,
-                running = running,
-                hasPaused = hasPaused,
-                onPauseAll = onPauseAll,
-                onResumeAll = onResumeAll,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
-        items(items, key = { it.comicId }) { comic ->
-            DownloadRow(
-                comic = comic,
-                modifier = Modifier.animateItem(),
-                subtitle = when (comic.status) {
-                    DownloadStatus.PAUSED -> "已暂停 · ${comic.progressText()}"
-                    DownloadStatus.QUEUED -> if (comic.selectedPictureCount > 0) "排队中 · ${comic.progressText()}" else comic.progressText()
-                    else -> comic.progressText()
-                },
-                progressBar = {
-                    when (comic.status) {
-                        // Wavy but still: the default wave speed redraws every frame for as long as a
-                        // comic is RUNNING, including hours spent offline or waiting for an unmetered network. Before
-                        // the first chapter resolves, fraction() is 0 and the bar shows an empty track.
-                        DownloadStatus.RUNNING -> LinearWavyProgressIndicator(
-                            progress = { comic.fraction() },
-                            modifier = Modifier.fillMaxWidth(),
-                            waveSpeed = 0.dp,
-                        )
-                        else -> LinearProgressIndicator(progress = { comic.fraction() }, modifier = Modifier.fillMaxWidth())
-                    }
-                },
-                trailing = {
-                    when (comic.status) {
-                        DownloadStatus.RUNNING -> AppFilledTonalIconButton(onClick = { onPause(comic.comicId) }) {
-                            Icon(Icons.Outlined.Pause, contentDescription = "暂停")
-                        }
-                        DownloadStatus.PAUSED -> AppFilledTonalIconButton(onClick = { onResume(comic.comicId) }) {
-                            Icon(Icons.Outlined.PlayArrow, contentDescription = "继续")
-                        }
-                        else -> Row {
-                            AppIconButton(onClick = { onPause(comic.comicId) }) { Icon(Icons.Outlined.Pause, contentDescription = "暂停") }
-                            AppIconButton(onClick = { onRemove(comic) }) { Icon(Icons.Outlined.Close, contentDescription = "移出队列") }
-                        }
-                    }
-                },
-                onLongClick = { onRemove(comic) },
-                onClick = { onOpenDetail(comic.comicId) },
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun DownloadRow(
-    comic: DownloadComic,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    selecting: Boolean = false,
-    selected: Boolean = false,
-    progressBar: (@Composable () -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null,
-    onClick: (() -> Unit)? = null,
-    onLongClick: (() -> Unit)? = null,
-) {
-    val cover = rememberCover(comic)
-    val container = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 2.dp)
-            .clip(MaterialTheme.shapes.large)
-            .background(container)
-            .combinedClickable(enabled = onClick != null || onLongClick != null, onClick = { onClick?.invoke() }, onLongClick = onLongClick)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        DownloadCover(coverUrl = cover, selecting = selecting, selected = selected)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(comic.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = subtitleColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-            if (progressBar != null) {
-                Spacer(Modifier.height(8.dp))
-                progressBar()
-            }
-        }
-        trailing?.invoke()
-    }
-}
-
 /** The row's cover; the selection mark sits on it only while the list is selecting, as on the comic covers. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -696,187 +1027,13 @@ private fun DownloadCover(coverUrl: String?, selecting: Boolean, selected: Boole
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun DoneList(
-    items: List<DownloadComic>,
-    selection: Set<String>,
-    contentPadding: PaddingValues,
-    onToggle: (String) -> Unit,
-    onOpen: (String) -> Unit,
-    onOpenDetail: (String) -> Unit,
-    onDelete: (DownloadComic) -> Unit,
-) {
-    val context = LocalContext.current
-    if (items.isEmpty()) {
-        EmptyState(
-            title = "暂无已完成的下载",
-            description = null,
-            icon = Icons.Outlined.Download,
-            shape = MaterialShapes.Sunny,
-            modifier = Modifier.fillMaxSize(),
-        )
-        return
-    }
-    var folder by rememberSaveable { mutableStateOf<String?>(null) }
-    var sortName by rememberSaveable { mutableStateOf(DoneSort.Recent.name) }
-    val sort = DoneSort.valueOf(sortName)
-    val folders = remember(items) { items.map { it.folder }.filter { it.isNotBlank() }.distinct().sorted() }
-    val collator = remember { Collator.getInstance(Locale.CHINA) }
-    val visible = remember(items, folder, sort) {
-        items
-            .filter { folder == null || it.folder == folder }
-            .let { list ->
-                when (sort) {
-                    DoneSort.Recent -> list.sortedByDescending { it.completedAt ?: it.updatedAt }
-                    DoneSort.Title -> list.sortedWith { a, b -> collator.compare(a.title, b.title) }
-                    DoneSort.Size -> list.sortedByDescending { it.downloadedBytes }
-                }
-            }
-    }
-    val selecting = selection.isNotEmpty()
-    var sortMenu by remember { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
-        item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                item {
-                    Box {
-                        FilterChip(
-                            selected = false,
-                            onClick = { sortMenu = true },
-                            label = { Text(sort.label) },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        )
-                        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }, properties = securePopupProperties(focusable = true)) {
-                            DoneSort.entries.forEach { option ->
-                                DropdownMenuItem(text = { Text(option.label) }, onClick = { sortName = option.name; sortMenu = false })
-                            }
-                        }
-                    }
-                }
-                if (folders.isNotEmpty()) {
-                    item {
-                        FilterChip(selected = folder == null, onClick = { folder = null }, label = { Text("全部文件夹") })
-                    }
-                    items(folders) { name ->
-                        FilterChip(
-                            selected = folder == name,
-                            onClick = { folder = if (folder == name) null else name },
-                            label = { Text(name) },
-                            leadingIcon = { Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        )
-                    }
-                }
-            }
-        }
-        items(visible, key = { it.comicId }) { comic ->
-            var rowMenu by remember { mutableStateOf(false) }
-            DownloadRow(
-                comic = comic,
-                modifier = Modifier.animateItem().then(
-                    if (selecting) Modifier.semantics { selected = comic.comicId in selection } else Modifier,
-                ),
-                subtitle = buildString {
-                    if (comic.author.isNotBlank()) append(comic.author).append(" · ")
-                    append("${comic.completedEpCount} 话 · ${context.formatBytes(comic.downloadedBytes)}")
-                },
-                selecting = selecting,
-                selected = comic.comicId in selection,
-                onClick = { if (selecting) onToggle(comic.comicId) else onOpenDetail(comic.comicId) },
-                onLongClick = { onToggle(comic.comicId) },
-                trailing = if (selecting) null else {
-                    {
-                        Box {
-                            AppIconButton(onClick = { rowMenu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "更多操作") }
-                            DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }, properties = securePopupProperties(focusable = true)) {
-                                DropdownMenuItem(text = { Text("阅读") }, onClick = { rowMenu = false; onOpen(comic.comicId) })
-                                DropdownMenuItem(text = { Text("查看详情") }, onClick = { rowMenu = false; onOpenDetail(comic.comicId) })
-                                DropdownMenuItem(text = { Text("多选") }, onClick = { rowMenu = false; onToggle(comic.comicId) })
-                                DropdownMenuItem(text = { Text("删除") }, onClick = { rowMenu = false; onDelete(comic) })
-                            }
-                        }
-                    }
-                },
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun FailedList(
-    items: List<DownloadComic>,
-    contentPadding: PaddingValues,
-    onRetry: (String) -> Unit,
-    onRetryAll: () -> Unit,
-    onRemove: (DownloadComic) -> Unit,
-    onOpenDetail: (String) -> Unit,
-) {
-    if (items.isEmpty()) {
-        EmptyState(
-            title = "没有失败的下载",
-            icon = Icons.Outlined.Download,
-            shape = MaterialShapes.Sunny,
-            modifier = Modifier.fillMaxSize(),
-        )
-        return
-    }
-    val colors = MaterialTheme.colorScheme
-    val failedPictures = items.sumOf { (it.selectedPictureCount - it.completedPictureCount).coerceAtLeast(0) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = MaterialTheme.shapes.extraLarge,
-                colors = CardDefaults.cardColors(containerColor = colors.errorContainer, contentColor = colors.onErrorContainer),
-            ) {
-                Row(Modifier.padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.ErrorOutline, contentDescription = null)
-                    Text(
-                        if (failedPictures > 0) "${items.size} 本漫画 · $failedPictures 张下载失败" else "${items.size} 本漫画下载失败",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                    )
-                    AppButton(
-                        onClick = onRetryAll,
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
-                    ) { Text("全部重试") }
-                }
-            }
-        }
-        items(items, key = { it.comicId }) { comic ->
-            DownloadRow(
-                comic = comic,
-                modifier = Modifier.animateItem(),
-                subtitle = listOfNotNull(comic.progressText(), comic.error?.takeIf { it.isNotBlank() }).joinToString(" · "),
-                subtitleColor = colors.error,
-                onClick = { onOpenDetail(comic.comicId) },
-                progressBar = {
-                    LinearProgressIndicator(
-                        progress = { comic.fraction() },
-                        color = colors.error,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                },
-                trailing = {
-                    Row {
-                        AppIconButton(onClick = { onRetry(comic.comicId) }) { Icon(Icons.Outlined.Refresh, contentDescription = "重试") }
-                        AppIconButton(onClick = { onRemove(comic) }) { Icon(Icons.Outlined.Close, contentDescription = "移出队列") }
-                    }
-                },
-            )
-        }
-        item {
-            Text(
-                "请检查网络或切换分流",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-            )
-        }
+private fun eta(progress: DownloadProgress): String? {
+    if (progress.bytesPerSecond <= 0 || progress.completedPictures <= 0) return null
+    val average = progress.downloadedBytes / progress.completedPictures
+    val seconds = progress.remainingPictures * average / progress.bytesPerSecond
+    return when {
+        seconds < 60 -> "不到 1 分钟"
+        seconds < 3_600 -> "${seconds / 60} 分钟"
+        else -> "${seconds / 3_600} 小时 ${(seconds % 3_600) / 60} 分"
     }
 }

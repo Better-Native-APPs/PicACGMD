@@ -45,6 +45,7 @@ class SettingsBackupTest {
             assertTrue(store.data.value[Keys.appLockEnabled] == true, "Restore must know that the lock was enabled")
             assertEquals(if (includeAuthentication) "secret-token" else null, store.data.value[Keys.authToken])
             assertNull(store.data.value[Keys.legacyStartupImageUri])
+            assertNull(store.data.value[Keys.legacyShowCommentsInDownloads])
             assertEquals(setOf("games"), store.data.value[Keys.pinnedHomeChannels])
             assertEquals("ORIGINAL", store.data.value[Keys.downloadQuality])
             assertEquals(false, store.data.value[booleanPreferencesKey("auto_sync_api_routes")])
@@ -72,6 +73,7 @@ class SettingsBackupTest {
         assertEquals(8, restored.timeOffsetHours)
         assertNull(restored.displayModeId)
         assertNull(store.data.value[Keys.legacyStartupImageUri])
+        assertNull(store.data.value[Keys.legacyShowCommentsInDownloads])
         assertNull(restored.downloadTreeUri)
         assertFalse(restored.appLockEnabled)
         assertTrue(restored.biometricUnlockEnabled)
@@ -146,6 +148,26 @@ class SettingsBackupTest {
     }
 
     @Test
+    fun legacyShowCommentsInDownloadsIsNeverBackedUpAndIsRemovedFromOldRestores() = runTest {
+        val legacyKey = booleanPreferencesKey("show_comments_in_downloads")
+        for (keepAuthentication in listOf(false, true)) {
+            val preferences = mutablePreferencesOf(
+                legacyKey to true,
+                Keys.theme to "BOOK",
+            )
+            val backup = BackupPreferencesStore(preferences)
+            SettingsRepository(backup).filterForSystemBackup(includeAuthentication = keepAuthentication)
+            assertNull(backup.data.value[legacyKey])
+            assertEquals("BOOK", backup.data.value[Keys.theme])
+
+            val restore = BackupPreferencesStore(preferences)
+            SettingsRepository(restore).resetAfterSystemRestore(keepAuthentication)
+            assertNull(restore.data.value[legacyKey])
+            assertEquals("BOOK", restore.data.value[Keys.theme])
+        }
+    }
+
+    @Test
     fun removedDoubleBackSettingIsDroppedWhenRestoringAnOldBackup() = runTest {
         val removed = booleanPreferencesKey("double_back_to_exit")
         for (keepAuthentication in listOf(false, true)) {
@@ -160,9 +182,10 @@ class SettingsBackupTest {
     private val policyUpdateMessage = "Update SettingsRepository's explicit key lists and this test's expected policy; " +
         "unknown keys must remain excluded from backup and removed on restore."
     private val authenticationNames = setOf("account_email", "auth_token", "auth_token_updated_at")
-    private val retiredNames = setOf("startup_image_uri")
+    private val retiredNames = setOf("startup_image_uri", "show_comments_in_downloads")
     private val resetNames = setOf(
         "custom_api_ip", "display_mode_id", "startup_image_uri", "download_tree_uri",
+        "show_comments_in_downloads",
         "app_lock_enabled", "biometric_unlock_enabled", "app_lock_timeout_seconds", "webdav_last_synced_at",
     )
 
@@ -198,7 +221,7 @@ class SettingsBackupTest {
         Keys.downloadWifiOnly to true, Keys.downloadQuality to "ORIGINAL",
         Keys.downloadTreeUri to "content://documents/tree/comics",
         Keys.autoDownloadOnFavourite to true, Keys.autoDownloadWifiOnly to false,
-        Keys.autoDeleteDownloadOnUnfavourite to true, Keys.showCommentsInDownloads to true, Keys.autoPunchIn to false,
+        Keys.autoDeleteDownloadOnUnfavourite to true, Keys.legacyShowCommentsInDownloads to true, Keys.autoPunchIn to false,
         Keys.appLockEnabled to true, Keys.biometricUnlockEnabled to false, Keys.appLockTimeoutSeconds to 60,
         Keys.preventScreenshots to true, Keys.historyEnabled to false, Keys.recordDetailViews to false,
         Keys.autoCleanCacheInterval to "WEEK",

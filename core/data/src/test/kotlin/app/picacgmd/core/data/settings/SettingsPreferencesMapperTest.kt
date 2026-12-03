@@ -127,6 +127,15 @@ class SettingsPreferencesMapperTest {
     }
 
     @Test
+    fun legacyShowCommentsInDownloadsIsIgnoredWithoutDroppingOtherPreferences() {
+        val preferences = mutablePreferencesOf(
+            booleanPreferencesKey("show_comments_in_downloads") to true,
+            SettingsKeys.theme to "BOOK",
+        )
+        assertEquals(AppSettings.DEFAULT.copy(theme = AppTheme.BOOK), SettingsPreferencesMapper.decode(preferences))
+    }
+
+    @Test
     fun formerCustomAddressStaysSelectedWhileTheRouteListStillOffersIt() {
         val builtIn = mutablePreferencesOf(
             SettingsKeys.apiRouteAddress to "104.20.180.50",

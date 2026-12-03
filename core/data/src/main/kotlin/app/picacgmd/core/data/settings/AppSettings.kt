@@ -41,7 +41,7 @@ enum class CacheCleanupInterval(val seconds: Long) {
  *   Volume paging and automatic fullscreen are off; double-volume chapter paging is on.
  * - Downloads follow online image quality. Concurrency is 2 on low-RAM devices, 4 elsewhere (allowed 1–16).
  *   Manual downloads may use mobile data. Auto-download is off, restricted to Wi-Fi when enabled;
- *   auto-delete and download comments are off.
+ *   auto-delete is off.
  * - Automatic punch-in is on (B9). App lock/screenshot prevention are off; biometric unlock is
  *   available when locking is enabled. History/detail recording is on; automatic cache cleanup off.
  * - Connection/read timeouts 15/30 seconds; time offset 0; API image loading off; automatic route sync on.
@@ -135,7 +135,6 @@ data class AppSettings(
     val autoDownloadOnFavourite: Boolean = false,
     val autoDownloadWifiOnly: Boolean = true,
     val autoDeleteDownloadOnUnfavourite: Boolean = false,
-    val showCommentsInDownloads: Boolean = false,
     val autoPunchIn: Boolean = true,
     val appLockEnabled: Boolean = false,
     val biometricUnlockEnabled: Boolean = true,
