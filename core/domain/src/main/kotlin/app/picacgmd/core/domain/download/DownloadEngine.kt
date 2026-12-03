@@ -121,7 +121,7 @@ internal class DownloadEngine(
                 eps = catalogue?.sortedBy { it.order } ?: chapters.map { Ep(it.epId, it.title, it.epOrder) },
                 complete = info != null,
                 wholeCatalogue = catalogue != null,
-                savedAtMillis = if (info != null) stored?.savedAt ?: download.createdAt else download.createdAt,
+                savedAtMillis = if (info != null) stored.savedAt else download.createdAt,
                 cover = readableStoredFile { files.coverLocation(download) },
                 avatar = readableStoredFile { files.avatarLocation(download, stored?.avatarPath) },
             )

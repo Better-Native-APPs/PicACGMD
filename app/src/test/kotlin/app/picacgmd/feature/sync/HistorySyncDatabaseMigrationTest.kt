@@ -92,7 +92,7 @@ class HistorySyncDatabaseMigrationTest {
             assertEquals(rows.sortedBy { it.comicId }, history)
             assertTrue(history.all { it.modifiedAt == it.updatedAt })
             assertTrue(database.viewHistoryDao().getTombstones().isEmpty())
-            assertEquals(6, database.openHelper.readableDatabase.version)
+            assertEquals(7, database.openHelper.readableDatabase.version)
         } finally {
             migrated?.close()
             context.deleteDatabase(name)

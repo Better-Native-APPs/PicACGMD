@@ -54,7 +54,8 @@ class ReaderDataSaverDownloadTest {
                     )
                     downloads.runEngine()
 
-                    assertEquals(stored.name.lowercase(), fixture.requests.last().header("image-quality"))
+                    val downloadPageRequest = fixture.requests.last { it.url.encodedPath.contains("/pages") }
+                    assertEquals(stored.name.lowercase(), downloadPageRequest.header("image-quality"))
                     assertEquals(DownloadStatus.DONE, dao.getComic("comic")?.status)
                     assertEquals(stored, fixture.settings.settings.first().imageQuality)
                 } finally {
