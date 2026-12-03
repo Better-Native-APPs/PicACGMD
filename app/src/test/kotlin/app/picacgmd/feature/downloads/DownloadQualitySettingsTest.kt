@@ -85,6 +85,15 @@ class DownloadQualitySettingsTest {
         }
     }
 
+    @Test
+    fun retiredDownloadCommentsSwitchIsAbsentFromDownloadSettings() {
+        DownloadQualityScreenFixture().use { fixture ->
+            compose(fixture)
+            composeRule.onNodeWithText("取消收藏时删除下载").assertIsDisplayed()
+            composeRule.onNodeWithText("下载详情显示评论").assertDoesNotExist()
+        }
+    }
+
     private fun compose(fixture: DownloadQualityScreenFixture) {
         composeRule.setContent {
             CompositionLocalProvider(LocalAppContainer provides fixture.container) {

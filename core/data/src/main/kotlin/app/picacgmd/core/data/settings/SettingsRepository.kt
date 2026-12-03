@@ -25,8 +25,12 @@ class SettingsRepository(
     private val defaults: AppSettings = AppSettings.DEFAULT,
 ) {
     val settings: Flow<AppSettings> = dataStore.data.map { preferences ->
-        val current = if (Keys.legacyStartupImageUri in preferences.asMap()) {
-            dataStore.edit { it.remove(Keys.legacyStartupImageUri) }
+        val keys = preferences.asMap().keys
+        val current = if (Keys.legacyStartupImageUri in keys || Keys.legacyShowCommentsInDownloads in keys) {
+            dataStore.edit {
+                it.remove(Keys.legacyStartupImageUri)
+                it.remove(Keys.legacyShowCommentsInDownloads)
+            }
         } else preferences
         SettingsPreferencesMapper.decode(current, defaults)
     }.distinctUntilChanged()
@@ -56,6 +60,7 @@ class SettingsRepository(
         }
     }
 
+    suspend fun setAutoSyncApiRoutes(value: Boolean) = set(Keys.autoSyncApiRoutes, value)
     suspend fun setImageRouting(mode: RoutingMode) = setEnum(Keys.imageRoutingMode, mode)
     suspend fun setImageQuality(value: ImageQuality) = setEnum(Keys.imageQuality, value)
 
@@ -199,7 +204,6 @@ class SettingsRepository(
     suspend fun setAutoDownloadOnFavourite(value: Boolean) = set(Keys.autoDownloadOnFavourite, value)
     suspend fun setAutoDownloadWifiOnly(value: Boolean) = set(Keys.autoDownloadWifiOnly, value)
     suspend fun setAutoDeleteDownloadOnUnfavourite(value: Boolean) = set(Keys.autoDeleteDownloadOnUnfavourite, value)
-    suspend fun setShowCommentsInDownloads(value: Boolean) = set(Keys.showCommentsInDownloads, value)
     suspend fun setAutoPunchIn(value: Boolean) = set(Keys.autoPunchIn, value)
     suspend fun setAppLockEnabled(value: Boolean) = set(Keys.appLockEnabled, value)
     suspend fun setBiometricUnlockEnabled(value: Boolean) = set(Keys.biometricUnlockEnabled, value)
@@ -232,6 +236,7 @@ class SettingsRepository(
     suspend fun filterForSystemBackup(includeAuthentication: Boolean = false) {
         dataStore.edit { preferences ->
             preferences.remove(Keys.legacyStartupImageUri)
+            preferences.remove(Keys.legacyShowCommentsInDownloads)
             val allowed = (portableBackupKeys + deviceBoundRestoreKeys +
                 if (includeAuthentication) authenticationKeys else emptyList()).toSet()
             preferences.asMap().keys.filterNot { it in allowed }.forEach { preferences.remove(it) }
@@ -279,10 +284,11 @@ class SettingsRepository(
         private val authenticationKeys = listOf(Keys.accountEmail, Keys.authToken, Keys.authTokenUpdatedAt)
         private val deviceBoundRestoreKeys = listOf(
             Keys.legacyCustomApiIp, Keys.displayModeId, Keys.legacyStartupImageUri, Keys.downloadTreeUri,
+            Keys.legacyShowCommentsInDownloads,
             Keys.appLockEnabled, Keys.biometricUnlockEnabled, Keys.appLockTimeoutSeconds, Keys.webDavLastSyncedAt,
         )
         private val portableBackupKeys = listOf(
-            Keys.apiRoutingMode, Keys.apiRouteAddress, Keys.syncedApiAddresses, Keys.apiRoutesSyncedAt,
+            Keys.apiRoutingMode, Keys.apiRouteAddress, Keys.syncedApiAddresses, Keys.apiRoutesSyncedAt, Keys.autoSyncApiRoutes,
             Keys.imageRoutingMode, Keys.timeOffsetHours,
             Keys.imageQuality, Keys.connectTimeoutSeconds, Keys.readTimeoutSeconds, Keys.useApiClientForImages,
             Keys.theme, Keys.darkMode, Keys.pureBlack, Keys.appOrientation, Keys.fullScreenDisplay,
@@ -299,7 +305,7 @@ class SettingsRepository(
             Keys.readerAutoNextChapter, Keys.gestureSpeed, Keys.minZoom, Keys.maxZoom, Keys.doubleTapZoom, Keys.lockDragBounds,
             Keys.eInkReduceAnimations, Keys.eInkScrollByScreen, Keys.eInkScrollAmount, Keys.eInkTriggerDistanceCm,
             Keys.downloadThreads, Keys.downloadQuality, Keys.downloadWifiOnly, Keys.autoDownloadOnFavourite, Keys.autoDownloadWifiOnly,
-            Keys.autoDeleteDownloadOnUnfavourite, Keys.showCommentsInDownloads, Keys.autoPunchIn, Keys.preventScreenshots,
+            Keys.autoDeleteDownloadOnUnfavourite, Keys.autoPunchIn, Keys.preventScreenshots,
             Keys.historyEnabled, Keys.recordDetailViews, Keys.autoCleanCacheInterval,
             Keys.webDavAddress, Keys.webDavUsername, Keys.webDavFolder, Keys.webDavAutoSync, Keys.webDavWifiOnly,
         )

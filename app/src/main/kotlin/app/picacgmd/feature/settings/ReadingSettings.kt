@@ -184,7 +184,14 @@ internal fun ReadingSettingsPage(onBack: () -> Unit, modifier: Modifier = Modifi
 
     val dismiss = { dialog = null }
     when (dialog) {
-        ReadingDialog.Mode -> ChoiceDialog("阅读模式", ReaderMode.entries, settings?.readerMode, { it.label() }, { writer.update { setReaderMode(it) } }, dismiss)
+        ReadingDialog.Mode -> ChoiceDialog(
+            "阅读模式",
+            listOf(ReaderMode.WEBTOON, ReaderMode.GALLERY, ReaderMode.TWO_PAGE_GALLERY, ReaderMode.WEBTOON_FREE_ZOOM),
+            settings?.readerMode?.let { if (it == ReaderMode.WEBTOON_ZOOM) ReaderMode.WEBTOON else it },
+            { it.label() },
+            { writer.update { setReaderMode(it) } },
+            dismiss,
+        )
         ReadingDialog.Direction -> ChoiceDialog("阅读方向", ReaderDirection.entries, settings?.readerDirection, { it.label() }, { writer.update { setReaderDirection(it) } }, dismiss)
         ReadingDialog.TapZones -> ChoiceDialog(
             "操控方式", ReaderTapZones.entries, settings?.readerTapZones, { it.label() }, { writer.update { setReaderTapZones(it) } }, dismiss,
@@ -299,11 +306,10 @@ private fun ZoomSlider(label: String, value: Float, range: ClosedFloatingPointRa
 internal fun Float.oneDecimal(): String = String.format(Locale.ROOT, "%.1f", this)
 
 private fun ReaderMode.label() = when (this) {
-    ReaderMode.WEBTOON -> "条漫"
-    ReaderMode.WEBTOON_ZOOM -> "条漫（可缩放）"
-    ReaderMode.GALLERY -> "相册"
-    ReaderMode.WEBTOON_FREE_ZOOM -> "条漫（自由缩放）"
-    ReaderMode.TWO_PAGE_GALLERY -> "双页相册"
+    ReaderMode.WEBTOON, ReaderMode.WEBTOON_ZOOM -> "条漫"
+    ReaderMode.GALLERY -> "翻页"
+    ReaderMode.TWO_PAGE_GALLERY -> "双页"
+    ReaderMode.WEBTOON_FREE_ZOOM -> "自由"
 }
 
 private fun ReaderDirection.label() = when (this) {

@@ -57,7 +57,6 @@ import app.picacgmd.feature.comics.ComicListScreen
 import app.picacgmd.feature.detail.ComicDetailScreen
 import app.picacgmd.feature.discover.DiscoverScreen
 import app.picacgmd.feature.downloads.DownloadSettingsScreen
-import app.picacgmd.feature.downloads.DownloadDetailScreen
 import app.picacgmd.feature.downloads.DownloadsScreen
 import app.picacgmd.feature.games.GameCommentsScreen
 import app.picacgmd.feature.games.GameDetailScreen
@@ -396,7 +395,7 @@ private fun NavGraphBuilder.topLevelGraphs(
                 onReadDownloaded = { navController.navigate(DownloadedReaderRoute(it)) },
                 onOpenSettings = { navController.navigate(DownloadSettingsRoute) },
                 onBrowse = { navController.navigateToTopLevel(TopLevelDestination.Discover) },
-                onOpenDetail = { navController.navigate(DownloadDetailRoute(it)) },
+                onOpenDetail = { navController.navigate(ComicDetailRoute(it)) },
             )
         }
     }
@@ -432,16 +431,6 @@ private fun NavGraphBuilder.sharedDestinations(
     }
     page<DownloadSettingsRoute> {
         DownloadSettingsScreen(onBack = navController.backAction())
-    }
-    page<DownloadDetailRoute> { entry ->
-        val comicId = entry.toRoute<DownloadDetailRoute>().comicId
-        DownloadDetailScreen(
-            comicId = comicId,
-            onBack = navController.backAction(),
-            onReadDownloaded = { id, order -> navController.navigate(DownloadedReaderRoute(id, order)) },
-            onAddChapters = { navController.navigate(ComicDetailRoute(it)) },
-            onOpenComments = { navController.navigate(ComicCommentsRoute(it)) },
-        )
     }
     page<AnnouncementsRoute> {
         AnnouncementsScreen(onBack = navController.backAction())
@@ -490,6 +479,8 @@ private fun NavGraphBuilder.sharedDestinations(
             onCreatorClick = { id, name -> navController.navigate(ComicListRoute(creatorId = id, title = name)) },
             onComicClick = { navController.navigate(ComicDetailRoute(it)) },
             onOpenComments = { navController.navigate(ComicCommentsRoute(it)) },
+            onReadDownloaded = { id, order -> navController.navigate(DownloadedReaderRoute(id, order)) },
+            onDownloadChaptersWithCatalogue = downloads::enqueueChapters,
         )
     }
     page<ComicCommentsRoute> { entry ->

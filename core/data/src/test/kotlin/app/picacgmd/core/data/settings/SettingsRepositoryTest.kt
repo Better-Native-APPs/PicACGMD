@@ -2,6 +2,7 @@ package app.picacgmd.core.data.settings
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import java.io.IOException
@@ -20,6 +21,22 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SettingsRepositoryTest {
+    @Test
+    fun automaticRouteSyncDefaultsOnAndItsChoicesSurviveNewRepositoryInstances() = runTest {
+        val store = MemoryPreferencesStore()
+        val repository = SettingsRepository(store)
+        val key = booleanPreferencesKey("auto_sync_api_routes")
+        assertTrue(repository.settings.first().autoSyncApiRoutes)
+        assertNull(store.data.first()[key])
+        repository.setSyncedApiAddresses(defaultApiAddresses, syncedAt = 1234L)
+        val before = repository.settings.first()
+        for (enabled in listOf(false, true)) {
+            repository.setAutoSyncApiRoutes(enabled)
+            assertEquals(enabled, store.data.first()[key])
+            assertEquals(before.copy(autoSyncApiRoutes = enabled), SettingsRepository(store).settings.first())
+        }
+    }
+
     @Test
     fun allFullScreenModesRoundTripByNameAcrossRepositoryInstances() = runTest {
         val store = MemoryPreferencesStore()
@@ -201,7 +218,6 @@ class SettingsRepositoryTest {
         repository.setEInkTriggerDistanceCm(0.2f)
         repository.setAutoDownloadOnFavourite(true)
         repository.setAutoDownloadWifiOnly(false)
-        repository.setShowCommentsInDownloads(true)
         repository.setRecordDetailViews(false)
         repository.setLastSeenAnnouncementId("announcement-1")
         assertEquals(
@@ -220,7 +236,7 @@ class SettingsRepositoryTest {
                 minZoom = 0.5f, maxZoom = 5f, doubleTapZoom = 3f, lockDragBounds = true,
                 eInkReduceAnimations = true, eInkScrollByScreen = true, eInkScrollAmount = 0.4f,
                 eInkTriggerDistanceCm = 0.2f, autoDownloadOnFavourite = true, autoDownloadWifiOnly = false,
-                showCommentsInDownloads = true, recordDetailViews = false,
+                recordDetailViews = false,
                 lastSeenAnnouncementId = "announcement-1",
             ),
             repository.settings.first(),
@@ -240,6 +256,25 @@ class SettingsRepositoryTest {
         val expected = AppSettings.DEFAULT.copy(theme = AppTheme.BOOK)
         assertEquals(expected, repository.settings.first())
         assertNull(store.data.first()[SettingsKeys.legacyStartupImageUri])
+        assertEquals(setOf(SettingsKeys.theme), store.data.first().asMap().keys)
+        assertEquals(expected, SettingsRepository(store).settings.first())
+        assertEquals(setOf(SettingsKeys.theme), store.data.first().asMap().keys)
+    }
+
+    @Test
+    fun legacyShowCommentsInDownloadsIsRemovedOnReadWithoutChangingOtherSettings() = runTest {
+        val legacyKey = booleanPreferencesKey("show_comments_in_downloads")
+        val store = MemoryPreferencesStore()
+        store.updateData {
+            mutablePreferencesOf(
+                legacyKey to true,
+                SettingsKeys.theme to "BOOK",
+            )
+        }
+        val repository = SettingsRepository(store)
+        val expected = AppSettings.DEFAULT.copy(theme = AppTheme.BOOK)
+        assertEquals(expected, repository.settings.first())
+        assertNull(store.data.first()[legacyKey])
         assertEquals(setOf(SettingsKeys.theme), store.data.first().asMap().keys)
         assertEquals(expected, SettingsRepository(store).settings.first())
         assertEquals(setOf(SettingsKeys.theme), store.data.first().asMap().keys)

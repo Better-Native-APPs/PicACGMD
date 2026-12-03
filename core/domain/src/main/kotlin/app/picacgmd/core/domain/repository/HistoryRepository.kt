@@ -22,8 +22,6 @@ class HistoryRepository(
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     val history: Flow<List<ViewHistory>> = dao.observeAll()
-    fun observe(comicId: String): Flow<ViewHistory?> = dao.observe(comicId)
-    suspend fun get(comicId: String): ViewHistory? = dao.get(comicId)
 
     fun observeProgress(comicId: String): Flow<ReadingProgress?> = dao.observe(comicId).map { it?.progress() }
     suspend fun getProgress(comicId: String): ReadingProgress? = dao.get(comicId)?.progress()

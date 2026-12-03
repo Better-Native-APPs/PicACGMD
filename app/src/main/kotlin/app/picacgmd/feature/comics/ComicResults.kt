@@ -403,13 +403,15 @@ fun JumpToPageDialog(pages: Int, current: Int, onDismiss: () -> Unit, onJump: (I
     var text by rememberSaveable { mutableStateOf(current.takeIf { it > 0 }?.toString().orEmpty()) }
     val target = text.toIntOrNull()?.takeIf { it in 1..pages }
     AlertDialog(
-        properties = secureDialogProperties(),
+        modifier = Modifier.padding(horizontal = 24.dp),
+        properties = secureDialogProperties(usePlatformDefaultWidth = false),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.comics_jump_title)) },
         text = {
             OutlinedTextField(
                 value = text,
                 onValueChange = { value -> text = value.filter(Char::isDigit).take(6) },
+                modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 placeholder = { Text(stringResource(R.string.comics_jump_hint, pages)) },
                 supportingText = { Text(stringResource(R.string.comics_jump_hint, pages)) },

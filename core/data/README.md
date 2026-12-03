@@ -12,13 +12,15 @@ val database = PicaDatabase.create(applicationContext)
 val settingsRepository = SettingsRepository.create(applicationContext)
 ```
 
-应用生命周期内保留一个数据库实例；退出时可 `close()`。数据库名为 `pikapika.db`，版本 5，使用 WAL，不启用破坏性迁移。自动迁移链完整覆盖版本升级：
+应用生命周期内保留一个数据库实例；退出时可 `close()`。数据库名为 `pikapika.db`，版本 7，使用 WAL，不启用破坏性迁移。自动迁移链完整覆盖版本升级：
 - 1 → 2：使用 `DropObsoleteFoldersSpec` 移除历史废弃的旧收藏与文件夹表；
 - 2 → 3：自动为下载表追加 `storageRoot` 字段；
 - 3 → 4：使用 `DropLocalLibrarySpec` 完全移除本地书架与本地文件夹表（`local_folders` 与 `local_folder_entries`），仅保留浏览记录、阅读进度、下载、订阅追更与缓存；
 - 4 → 5：自动为浏览记录表追加 `lastChapterPages` 字段（上次阅读章节的总页数，0 表示未知）。
+- 5 → 6：为浏览记录追加同步修改时间，并建立阅读历史删除记录表。
+- 6 → 7：建立下载漫画信息表 `download_comic_info`，使用 `DropRemoteImagesSpec` 移除未使用的远程图片缓存表，其余表与数据保持不变。
 
-KSP 将当前 schema 导出至 `core/data/schemas/app.picacgmd.core.data.db.PicaDatabase/5.json`；版本 1–4 的 schema 完整保留用于单元测试与升级校验。
+KSP 将当前 schema 导出至 `core/data/schemas/app.picacgmd.core.data.db.PicaDatabase/7.json`；版本 1–6 的 schema 完整保留用于单元测试与升级校验。
 
 `SettingsRepository.create` 使用共享的 `app_settings` Preferences DataStore；测试或注入也可使用 `SettingsRepository(dataStore: DataStore<Preferences>)`。读取入口是 `val settings: Flow<AppSettings>`。所有 setter 返回 `Unit`，读写失败直接传播。
 
@@ -30,11 +32,11 @@ KSP 将当前 schema 导出至 `core/data/schemas/app.picacgmd.core.data.db.Pica
 |---|---|---|
 | `ViewHistory` | `comicId: String`, `title: String` | `author`, `thumbFileServer`, `thumbPath`, `categoriesJson`, `lastEpOrder`, `lastEpTitle`, `lastPictureIndex`, `lastChapterPages`, `pinned`, `createdAt`, `updatedAt` |
 | `DownloadComic` | `comicId: String`, `title: String` | 漫画元数据，`status`, `selectedEpCount`, `completedEpCount`, `selectedPictureCount`, `completedPictureCount`, `downloadedBytes`, `folder`, `filePath`, `thumbFilePath`, `thumbFormat`, `error`, `createdAt`, `updatedAt`, `completedAt` |
+| `DownloadComicInfo` | `comicId: String` | `infoJson`, `epsJson`, `savedAt`, `avatarPath`, `avatarFormat`, `checkedAt`；外键关联下载漫画，删除漫画时级联删除 |
 | `DownloadEp` | `epId: String`, `comicId: String`, `epOrder: Int`, `title: String` | `picturesFetched`, `status`, `selectedPictureCount`, `completedPictureCount`, `downloadedBytes`, `filePath`, `error`, `createdAt`, `updatedAt`, `completedAt` |
 | `DownloadPicture` | `pictureId: String`, `comicId: String`, `epId: String`, `epOrder: Int`, `pictureIndex: Int`, `fileServer: String`, `path: String` | `originalName`, `status`, `downloadedBytes`, `fileSizeBytes`, `format`, `width`, `height`, `filePath`, `attemptCount`, `error`, `createdAt`, `updatedAt`, `completedAt` |
 | `SearchHistory` | `query: String` | `updatedAt` |
-| `ApiCache` | `key: String`, `json: String`, `expiresAt: Long` | `updatedAt`；`categories(json: String, now: Long)` / `collections(json: String, now: Long)` 默认缓存 3 小时 |
-| `RemoteImage` | 联合主键 `fileServer: String`, `path: String`；`filePath: String` | `fileSizeBytes`, `format`, `width`, `height`, `createdAt`, `updatedAt` |
+| `ApiCache` | `key: String`, `json: String`, `expiresAt: Long` | `updatedAt`；`categories(json: String, now: Long)` 默认缓存 3 小时 |
 | `TagFavourite` | `tag: String` | `sortOrder`, `createdAt` |
 | `Subscription` | `comicId: String`, `title: String` | `author`, 封面，`lastKnownEpsCount`, `lastKnownUpdatedAt`, `unseen`, `newEpCount`, `lastCheckedAt`, `createdAt`, `updatedAt` |
 
@@ -62,7 +64,6 @@ fun viewHistoryDao(): ViewHistoryDao
 fun downloadDao(): DownloadDao
 fun searchHistoryDao(): SearchHistoryDao
 fun apiCacheDao(): ApiCacheDao
-fun remoteImageDao(): RemoteImageDao
 fun tagFavouriteDao(): TagFavouriteDao
 fun subscriptionDao(): SubscriptionDao
 ```
@@ -90,12 +91,16 @@ suspend fun clear()
 fun observeComics(folder: String? = null, search: String = ""): Flow<List<DownloadComic>>
 fun observeFolders(): Flow<List<String>>
 fun observeComic(comicId: String): Flow<DownloadComic?>
+fun observeComicInfo(comicId: String): Flow<DownloadComicInfo?>
 fun observeDeletingComics(): Flow<List<DownloadComic>>
 fun observeEps(comicId: String): Flow<List<DownloadEp>>
 fun observePictures(epId: String): Flow<List<DownloadPicture>>
 fun observeNextPendingPictures(comicId: String, limit: Int = 100): Flow<List<DownloadPicture>>
 fun observeCounts(comicId: String): Flow<DownloadCounts?>
+fun observeFailedPictureCounts(): Flow<List<ComicFailedPictures>>
+suspend fun getNonDeletingComics(): List<DownloadComic>
 suspend fun getComic(comicId: String): DownloadComic?
+suspend fun getComicInfo(comicId: String): DownloadComicInfo?
 suspend fun getNextComic(): DownloadComic?
 suspend fun getDeletingComics(): List<DownloadComic>
 suspend fun getEp(epId: String): DownloadEp?
@@ -104,6 +109,8 @@ suspend fun getPicture(pictureId: String): DownloadPicture?
 suspend fun nextPendingPictures(comicId: String, limit: Int = 100): List<DownloadPicture>
 suspend fun getCounts(comicId: String): DownloadCounts?
 suspend fun upsertComic(comic: DownloadComic)
+suspend fun upsertComicInfo(info: DownloadComicInfo)
+suspend fun saveComicInfo(info: DownloadComicInfo, metadata: DownloadComic? = null, activeOnly: Boolean = false): Boolean
 suspend fun upsertEps(eps: List<DownloadEp>)
 suspend fun upsertPictures(pictures: List<DownloadPicture>)
 suspend fun enqueue(comic: DownloadComic, eps: List<DownloadEp>)
@@ -119,6 +126,10 @@ suspend fun deleteComic(comicId: String): Int
 ```
 
 - `DownloadCounts` 包含 `comicId`, `totalEps`, `completedEps`, `totalPictures`, `queuedPictures`, `runningPictures`, `pausedPictures`, `failedPictures`, `completedPictures`, `deletingPictures`, `downloadedBytes`。漫画存在、图片尚未解析时返回零计数；漫画不存在时返回 null。
+- `DownloadComicInfo.infoJson` 保存完整漫画信息，`epsJson` 保存完整章节目录；空字符串表示尚未保存。完整目录不会创建下载章节或改变下载选择，旧下载没有信息行时仍可使用漫画与已选章节的快照。
+- `saveComicInfo` 在同一事务中保存信息并按需更新下载漫画的标题、作者、简介、分类和标签，不改写状态或进度。漫画不存在或正在删除时返回 false；`activeOnly = true` 还排除暂停、失败和已完成的任务。
+- `observeFailedPictureCounts` 返回每本漫画的失败图片数（`ComicFailedPictures`），没有失败图片的漫画不在结果中。`getNonDeletingComics` 按创建时间与漫画 ID 排序，不包含正在删除的漫画。
+- `savedAt` 为最近保存服务器漫画信息的时间；`checkedAt` 为后台补全收到服务器答复的时间，默认 0；网络故障不会更新它。头像路径与封面一样支持文件地址和文档 URI，由业务层负责读写与随下载删除。
 - 获取待下载图片会排除暂停、删除中的父任务以及尚未完整获取图片清单的章节。先 `claimPicture`，返回 1 才可下载；随后 `getPicture` 获取该次 claim 的 `attemptCount`，以此快照构造结果。
 - `savePictureResults` 只接受 done/failed 结果，并批量更新章节、漫画计数。已暂停、删除或 claim 过期的结果返回未接受；业务层负责清理这些结果的临时文件。
 - 暂停、恢复、标记删除通过 `transitionComic` 完成，子任务在同一事务更新。恢复保留 done 图片；非法状态跳转抛出 `IllegalArgumentException`，重复状态是无副作用操作。
@@ -158,10 +169,9 @@ suspend fun clear()
 
 更新检查只接收已经获取的数据，不发请求、不调度后台任务。未读更新优先排序；重复检查不会清除 `unseen`，新增章节数累计到 `markSeen`。
 
-### ApiCacheDao / RemoteImageDao
+### ApiCacheDao
 
 ```kotlin
-// ApiCacheDao
 fun observe(key: String): Flow<ApiCache?>
 suspend fun getFresh(key: String, now: Long): ApiCache?
 suspend fun upsert(cache: ApiCache)
@@ -170,17 +180,9 @@ suspend fun deletePrefix(prefix: String): Int
 suspend fun deleteExpired(now: Long): Int
 suspend fun clear()
 
-// RemoteImageDao
-fun observeAll(): Flow<List<RemoteImage>>
-fun observe(fileServer: String, path: String): Flow<RemoteImage?>
-suspend fun get(fileServer: String, path: String): RemoteImage?
-suspend fun upsert(image: RemoteImage)
-suspend fun delete(fileServer: String, path: String): Int
-suspend fun deleteOlderThan(before: Long): Int
-suspend fun clear()
 ```
 
-分类和合集分别通过 `ApiCache.categories` / `collections` 写入，TTL 为 10,800,000 毫秒。其他缓存的过期时间由调用者明确指定。`observe` 可用于带过期标记的离线内容，但 Flow 不是定时器；在线缓存读取使用 `getFresh`，边界 `expiresAt <= now` 即失效。清理接口缓存、图片缓存不会涉及下载表；数据库删除不代替业务层删文件。
+分类通过 `ApiCache.categories` 写入，TTL 为 10,800,000 毫秒。其他缓存的过期时间由调用者明确指定。`observe` 可用于带过期标记的离线内容，但 Flow 不是定时器；在线缓存读取使用 `getFresh`，边界 `expiresAt <= now` 即失效。清理接口缓存不会涉及下载表；数据库删除不代替业务层删文件。
 
 ## 设置接口
 
@@ -193,6 +195,7 @@ setAccountEmail(value: String)
 setAuthToken(token: String?, updatedAt: Long = System.currentTimeMillis())
 setApiRouteAddress(address: String?)
 setSyncedApiAddresses(addresses: List<String>, syncedAt: Long)
+setAutoSyncApiRoutes(value: Boolean)
 setImageRouting(mode: RoutingMode)
 setImageQuality(value: ImageQuality)
 setConnectTimeoutSeconds(value: Int)
@@ -263,7 +266,6 @@ clearDownloadTreeUriIfMatches(expected: String)
 setAutoDownloadOnFavourite(value: Boolean)
 setAutoDownloadWifiOnly(value: Boolean)
 setAutoDeleteDownloadOnUnfavourite(value: Boolean)
-setShowCommentsInDownloads(value: Boolean)
 setAutoPunchIn(value: Boolean)
 setAppLockEnabled(value: Boolean)
 setBiometricUnlockEnabled(value: Boolean)
@@ -279,8 +281,9 @@ setAutoCleanCacheInterval(value: CacheCleanupInterval)
 - 默认首页固定分类为有序列表 `["大家都在看", "大濕推薦"]`，可清空。分类字符串保持接口拼写，重复项保留第一次出现的位置；空白项不能写入。
 - 黑/白名单分类、隐藏分类和首页固定分类互不替代。过滤、菜单入口显示、历史记录开关和自动化设置由业务层执行，设置仓库只保存值。
 - 分流支持从官方同步并记录同步时间戳；分流选择与测速由上层管理，数据层持久化当前生效地址及同步所得候选地址。
+- 「自动同步分流」默认开启（字段 `autoSyncApiRoutes`、偏好键 `auto_sync_api_routes`）。打开分流窗口时，距上次官方同步达到 24 小时、从未同步或保存的同步时间晚于当前时间，都会自动同步一次；该开关随分流设置参与系统备份与恢复。
 - 邮箱和 token 可保存；`setAuthToken(null)` 同时删除 token 和时间戳。没有密码字段，代码保留将来使用 EncryptedFile 的 TODO；日志输出不包含 token。
-- 数据存储不包含伪装、导入导出、局域网传输、迁移、文件备份、升级检查、付费或遥测设置。WebDAV 功能留待后续实现。
+- 数据存储不包含伪装、导入导出、局域网传输、迁移、文件备份、升级检查、付费或遥测设置。
 
 ## 验证
 
@@ -288,4 +291,4 @@ setAutoCleanCacheInterval(value: CacheCleanupInterval)
 nix develop -c ./gradlew :core:data:assembleDebug :core:data:testDebugUnitTest --no-daemon
 ```
 
-JVM 测试使用纯 Preferences 映射和内存 DataStore，覆盖设置默认值/写入/顺序/范围、旧版废弃偏好的兼容、状态跳转、过期边界、追更累计及过期 claim 结果。升级测试检查 Room 生成的自动迁移：1 → 2 仅删除两张旧表；2 → 3 补全存储字段；3 → 4 移除已废弃的本地书架表且不改写其余表。没有新增测试依赖；现有设置不包含 Room 测试 helper、Android 测试 runner 或 JVM SQLite driver，未运行真实 SQLite 数据库升级测试。
+JVM 测试使用纯 Preferences 映射和内存 DataStore，覆盖设置默认值/写入/顺序/范围、旧版废弃偏好的兼容、状态跳转、过期边界、追更累计及过期 claim 结果。升级测试检查 Room 生成的自动迁移：1 → 2 仅删除两张旧表；2 → 3 补全存储字段；3 → 4 移除已废弃的本地书架表；6 → 7 仅创建下载漫画信息表、移除未使用的图片缓存表，不改写其余数据。本模块没有新增测试依赖或 JVM SQLite driver；应用模块的现有 Robolectric 备份测试验证实际数据库恢复与下载信息的级联删除。

@@ -1,6 +1,7 @@
 package app.picacgmd.core.domain.download
 
 import app.picacgmd.core.data.db.DownloadComic
+import app.picacgmd.core.data.db.DownloadComicInfo
 import app.picacgmd.core.data.db.DownloadDao
 import app.picacgmd.core.data.db.DownloadEp
 import app.picacgmd.core.data.db.DownloadPicture
@@ -9,12 +10,15 @@ import app.picacgmd.core.data.db.acceptsResult
 import app.picacgmd.core.data.settings.AppSettings
 import app.picacgmd.core.data.settings.DownloadQuality
 import app.picacgmd.core.domain.session.toImageServer
+import app.picacgmd.core.network.ComicInfo
+import app.picacgmd.core.network.ComicSimple
 import app.picacgmd.core.network.Ep
 import app.picacgmd.core.network.ImageQuality
 import app.picacgmd.core.network.PicaApi
 import app.picacgmd.core.network.PicaException
 import app.picacgmd.core.network.PicaImage
 import app.picacgmd.core.network.PicaImageUrls
+import app.picacgmd.core.network.PicaJson
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
@@ -39,7 +43,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
@@ -49,6 +56,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.encodeToString
 import okhttp3.OkHttpClient
 
 private val activeStatuses = setOf(DownloadStatus.QUEUED, DownloadStatus.RUNNING)
@@ -70,6 +78,7 @@ internal class DownloadEngine(
     private val onStorageFallback: suspend (String) -> Unit = {},
 ) {
     private val runMutex = Mutex()
+    private val storedCompletionMutex = Mutex()
     private val comicLocks = ConcurrentHashMap<String, Mutex>()
     private val latestSettings = MutableStateFlow(AppSettings.DEFAULT)
     private val latestNetwork = MutableStateFlow(DownloadNetworkState.OFFLINE)
@@ -77,16 +86,246 @@ internal class DownloadEngine(
     private val trackedComics = ConcurrentHashMap.newKeySet<String>()
     private val failedPictures = ConcurrentHashMap<String, Int>()
     private val manifestTotals = ConcurrentHashMap<String, Int>()
+    private val resolvedCatalogues = ConcurrentHashMap<String, List<Ep>>()
     private val queue = MutableStateFlow<List<DownloadComic>>(emptyList())
     private val mutableProgress = MutableStateFlow(DownloadProgress())
     val progress: StateFlow<DownloadProgress> = mutableProgress.asStateFlow()
     private val speedBytes = AtomicLong()
     private val speedWindowStart = AtomicLong(nowMillis())
     private val downloader = StreamingImageDownloader(imageClientProvider, files, ::recordBytes, nowMillis)
+    private val avatarDownloader = StreamingImageDownloader(imageClientProvider, files, nowMillis = nowMillis)
 
     @Volatile private var activeComic: ActiveComic? = null
     @Volatile private var activePictureResults: ActivePictureResults? = null
     @Volatile private var running = false
+
+    suspend fun enqueue(comic: ComicInfo, eps: List<Ep>? = null, folder: String = "", catalogue: List<Ep>? = null) =
+        withContext(ioDispatcher) {
+            enqueue(listOf(DownloadRequest(comic.downloadSnapshot(folder), eps?.map { it.downloadSnapshot(comic.id) })))
+            bestEffort { saveStoredComic(comic, catalogue, activeOnly = false) }
+            Unit
+        }
+
+    suspend fun enqueue(comic: ComicSimple, eps: List<Ep>? = null, folder: String = "") {
+        enqueue(listOf(DownloadRequest(comic.downloadSnapshot(folder), eps?.map { it.downloadSnapshot(comic.id) })))
+    }
+
+    fun observeStoredComic(comicId: String): Flow<StoredComic?> = combine(
+        dao.observeComic(comicId), dao.observeEps(comicId), dao.observeComicInfo(comicId),
+    ) { download, chapters, stored ->
+        if (download == null || download.status == DownloadStatus.DELETING) null else {
+            val info = stored?.infoJson?.decodeStoredOrNull<ComicInfo>()?.takeIf { it.id == comicId }
+            val catalogue = stored?.epsJson?.decodeStoredOrNull<List<Ep>>()
+            StoredComic(
+                comic = info ?: download.storedSnapshot(),
+                eps = catalogue?.sortedBy { it.order } ?: chapters.map { Ep(it.epId, it.title, it.epOrder) },
+                complete = info != null,
+                wholeCatalogue = catalogue != null,
+                savedAtMillis = if (info != null) stored.savedAt else download.createdAt,
+                cover = readableStoredFile { files.coverLocation(download) },
+                avatar = readableStoredFile { files.avatarLocation(download, stored?.avatarPath) },
+            )
+        }
+    }.flowOn(ioDispatcher).distinctUntilChanged()
+
+    suspend fun refreshStoredComic(comic: ComicInfo, eps: List<Ep>? = null) = withContext(ioDispatcher) {
+        bestEffort {
+            if (saveStoredComic(comic, eps, activeOnly = false)) downloadStoredAvatar(comic.id, activeOnly = false)
+        }
+        Unit
+    }
+
+    private suspend fun saveStoredComic(comic: ComicInfo, eps: List<Ep>?, activeOnly: Boolean): Boolean =
+        withComicLock(comic.id) {
+            val download = dao.getComic(comic.id) ?: return@withComicLock false
+            if (download.status == DownloadStatus.DELETING || activeOnly && download.status !in activeStatuses) {
+                return@withComicLock false
+            }
+            val stored = dao.getComicInfo(comic.id) ?: DownloadComicInfo(comic.id)
+            val next = stored.withMetadata(comic, eps, savedAt = nowMillis())
+            dao.saveComicInfo(next, comic.downloadSnapshot(download.folder), activeOnly)
+        }
+
+    private fun DownloadComicInfo.withMetadata(comic: ComicInfo, eps: List<Ep>?, savedAt: Long): DownloadComicInfo {
+        val previousAvatar = infoJson.decodeStoredOrNull<ComicInfo>()?.creator?.avatar
+        val avatarChanged = previousAvatar.identity() != comic.creator?.avatar.identity()
+        return copy(
+            infoJson = PicaJson.encodeToString(comic),
+            epsJson = eps?.let { PicaJson.encodeToString(it.sortedBy(Ep::order)) } ?: epsJson,
+            savedAt = savedAt,
+            avatarPath = avatarPath.takeUnless { avatarChanged },
+            avatarFormat = avatarFormat.takeUnless { avatarChanged },
+        )
+    }
+
+    suspend fun completeStoredComics(): Int = withContext(ioDispatcher) {
+        if (!storedCompletionMutex.tryLock()) return@withContext 0
+        try {
+            var completed = 0
+            for (download in dao.getNonDeletingComics()) {
+                val comicId = download.comicId
+                val stored = dao.getComicInfo(comicId)
+                if ((stored?.checkedAt ?: 0L) > 0L) continue
+                val info = stored?.infoJson?.decodeStoredOrNull<ComicInfo>()?.takeIf { it.id == comicId }
+                val catalogue = stored?.epsJson?.decodeStoredOrNull<List<Ep>>()
+                if (info != null && catalogue != null) continue
+
+                val (fetchedInfo, fetchedCatalogue) = try {
+                    val missingInfo = if (info == null) {
+                        apiProvider().comicInfo(comicId).getOrThrow().takeIf { it.id == comicId }
+                    } else null
+                    val missingCatalogue = if (catalogue == null) fetchStoredCatalogue(comicId) else null
+                    missingInfo to missingCatalogue
+                } catch (exception: CancellationException) {
+                    throw exception
+                } catch (exception: IOException) {
+                    val transient = exception !is PicaException ||
+                        (exception.code == null && exception.httpStatus == null) ||
+                        exception.code == 401 ||
+                        exception.httpStatus == 401 ||
+                        exception.httpStatus == 429 ||
+                        exception.httpStatus in 500..599
+                    if (transient) break
+                    recordStoredComicCheck(download, null, null)
+                    continue
+                }
+
+                if (recordStoredComicCheck(download, fetchedInfo, fetchedCatalogue)) {
+                    completed++
+                    bestEffort { downloadStoredAvatar(comicId, activeOnly = false) }
+                }
+            }
+            completed
+        } finally {
+            storedCompletionMutex.unlock()
+        }
+    }
+
+    private suspend fun recordStoredComicCheck(download: DownloadComic, info: ComicInfo?, eps: List<Ep>?): Boolean =
+        withComicLock(download.comicId) {
+            val current = dao.getComic(download.comicId) ?: return@withComicLock false
+            if (current.status == DownloadStatus.DELETING || current.createdAt != download.createdAt) {
+                return@withComicLock false
+            }
+            val stored = dao.getComicInfo(current.comicId) ?: DownloadComicInfo(current.comicId)
+            val checked = stored.copy(checkedAt = nowMillis().coerceAtLeast(1L))
+            val previousInfo = stored.infoJson.decodeStoredOrNull<ComicInfo>()?.takeIf { it.id == current.comicId }
+            val previousCatalogue = stored.epsJson.decodeStoredOrNull<List<Ep>>()
+            val comic = previousInfo ?: info
+            val catalogue = previousCatalogue ?: eps
+            if (comic == null || catalogue == null || previousInfo != null && previousCatalogue != null) {
+                dao.saveComicInfo(checked)
+                return@withComicLock false
+            }
+            val metadata = checked.withMetadata(comic, catalogue, savedAt = checked.checkedAt)
+            dao.saveComicInfo(metadata, comic.downloadSnapshot(current.folder))
+        }
+
+    private suspend fun saveStoredCatalogue(comicId: String, eps: List<Ep>) = withComicLock(comicId) {
+        val stored = dao.getComicInfo(comicId) ?: DownloadComicInfo(comicId)
+        dao.saveComicInfo(stored.copy(epsJson = PicaJson.encodeToString(eps.sortedBy(Ep::order))), activeOnly = true)
+    }
+
+    private suspend fun completeStoredComic(comicId: String) {
+        bestEffort {
+            if (dao.getComic(comicId)?.status !in activeStatuses) return@bestEffort
+            val stored = dao.getComicInfo(comicId)
+            val info = stored?.infoJson?.decodeStoredOrNull<ComicInfo>()?.takeIf { it.id == comicId }
+            val catalogue = stored?.epsJson?.decodeStoredOrNull<List<Ep>>()
+            val fetchedInfo = if (info == null) informationRequest {
+                apiProvider().comicInfo(comicId).getOrThrow().takeIf { it.id == comicId }
+            } else null
+            val resolved = resolvedCatalogues.remove(comicId)
+            val fetchedCatalogue = if (catalogue == null) resolved ?: informationRequest { fetchStoredCatalogue(comicId) } else null
+            if (fetchedInfo != null) {
+                saveStoredComic(fetchedInfo, fetchedCatalogue, activeOnly = true)
+            } else if (fetchedCatalogue != null) {
+                saveStoredCatalogue(comicId, fetchedCatalogue)
+            }
+            downloadStoredAvatar(comicId, activeOnly = true)
+        }
+    }
+
+    private suspend fun fetchStoredCatalogue(comicId: String): List<Ep> {
+        val eps = mutableListOf<Ep>()
+        var page = 1
+        do {
+            val result = apiProvider().comicEpPage(comicId, page).getOrThrow()
+            eps.addAll(result.docs)
+            page++
+        } while (page <= maxOf(1, result.pages))
+        return eps.distinctBy { it.id }.sortedBy(Ep::order)
+    }
+
+    private suspend fun downloadStoredAvatar(comicId: String, activeOnly: Boolean) {
+        val download = dao.getComic(comicId) ?: return
+        if (download.status == DownloadStatus.DELETING || activeOnly && download.status !in activeStatuses) return
+        val stored = dao.getComicInfo(comicId) ?: return
+        val avatar = stored.infoJson.decodeStoredOrNull<ComicInfo>()?.creator?.avatar ?: return
+        if (avatar.identity() == null || readableStoredFile { files.avatarLocation(download, stored.avatarPath) } != null) return
+        val destination = files.avatarDestination(download, stored.avatarPath)
+        val transfer: suspend () -> StagedDownload = {
+            avatarDownloader.download(imageUrl(avatar, settings.first()), destination)
+        }
+        val staged = if (activeOnly) informationRequest(transfer) else bestEffort(transfer)
+        if (staged == null) return
+        var accepted = false
+        try {
+            withComicLock(comicId) {
+                val current = dao.getComic(comicId) ?: return@withComicLock
+                if (current.status == DownloadStatus.DELETING || activeOnly && current.status !in activeStatuses ||
+                    current.createdAt != download.createdAt || current.storageRoot != download.storageRoot) return@withComicLock
+                val currentInfo = dao.getComicInfo(comicId) ?: return@withComicLock
+                val currentAvatar = currentInfo.infoJson.decodeStoredOrNull<ComicInfo>()?.creator?.avatar
+                if (currentAvatar.identity() != avatar.identity()) return@withComicLock
+                val path = staged.commit()
+                accepted = dao.saveComicInfo(currentInfo.copy(avatarPath = path, avatarFormat = staged.format), activeOnly = activeOnly)
+            }
+        } finally {
+            try { if (!accepted) staged.deleteCommitted() } finally { staged.discard() }
+        }
+    }
+
+    private suspend fun <T> informationRequest(block: suspend () -> T): T? {
+        if (!networkAllowed.value) return null
+        return supervisorScope {
+            val operation = async { block() }
+            val observer = launch(start = CoroutineStart.UNDISPATCHED) {
+                networkAllowed.first { !it }
+                operation.cancel(NetworkConstraintChanged())
+            }
+            try {
+                operation.await()
+            } catch (_: NetworkConstraintChanged) {
+                null
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                null
+            } finally {
+                observer.cancelAndJoin()
+            }
+        }
+    }
+
+    private suspend fun <T> bestEffort(block: suspend () -> T): T? = try {
+        block()
+    } catch (exception: CancellationException) {
+        throw exception
+    } catch (_: Exception) {
+        null
+    }
+
+    private inline fun readableStoredFile(block: () -> DownloadedFileLocation?): DownloadedFileLocation? = try {
+        block()
+    } catch (exception: CancellationException) {
+        throw exception
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun PicaImage?.identity(): Pair<String, String>? =
+        this?.takeIf { it.fileServer.isNotBlank() && it.path.isNotBlank() }?.let { it.fileServer to it.path }
 
     suspend fun enqueue(requests: Collection<DownloadRequest>) = withContext(ioDispatcher) {
         requests.forEach { request ->
@@ -247,6 +486,7 @@ internal class DownloadEngine(
             trackedComics.clear()
             failedPictures.clear()
             manifestTotals.clear()
+            resolvedCatalogues.clear()
             queue.value = emptyList()
             mutableProgress.value = DownloadProgress()
             speedBytes.set(0)
@@ -327,7 +567,7 @@ internal class DownloadEngine(
                 activeComic = null
                 // The wait flag belongs to a run; a stale one would label the next run's first notification.
                 mutableProgress.update {
-                    it.copy(bytesPerSecond = 0, currentComicTitle = null, currentEpTitle = null, waitingForUnmetered = false)
+                    it.copy(bytesPerSecond = 0, currentEpTitle = null, waitingForUnmetered = false)
                 }
             }
         }
@@ -336,13 +576,12 @@ internal class DownloadEngine(
     private suspend fun processComic(comicId: String, manifestsOnly: Boolean = false) {
         try {
             coroutineScope {
-                val comic = withComicLock(comicId) {
+                withComicLock(comicId) {
                     val current = dao.getComic(comicId) ?: return@withComicLock null
                     if (current.status !in activeStatuses) return@withComicLock null
                     dao.transitionComic(comicId, DownloadStatus.RUNNING, updatedAt = nowMillis())
                     current
                 } ?: return@coroutineScope
-                mutableProgress.update { it.copy(currentComicTitle = comic.title) }
                 val ownerJob = coroutineContext.job
                 val stateObserver = launch {
                     dao.observeComic(comicId).collect {
@@ -368,6 +607,7 @@ internal class DownloadEngine(
                     }
                     updateQueueProgress()
                     if (!manifestsOnly) {
+                        completeStoredComic(comicId)
                         val coverError = downloadCover(comicId)
                         downloadPendingPictures(comicId)
                         summarize(comicId, coverError)
@@ -418,6 +658,7 @@ internal class DownloadEngine(
             })
             dao.refreshProgress(comicId, nowMillis())
             files.finishAllEpisodesRequest(comicId, request)
+            resolvedCatalogues[comicId] = unique.sortedBy(Ep::order)
         }
     }
 
@@ -830,9 +1071,9 @@ internal class DownloadEngine(
         mutableProgress.update { it.copy(waitingForUnmetered = preferences.downloadWifiOnly && !connection.unmetered) }
     }
 
-    private fun imageUrl(image: PicaImage): String = imageUrlProvider?.invoke(image) ?: PicaImageUrls.build(
+    private fun imageUrl(image: PicaImage, preferences: AppSettings = latestSettings.value): String = imageUrlProvider?.invoke(image) ?: PicaImageUrls.build(
         image,
-        latestSettings.value.toImageServer(),
+        preferences.toImageServer(),
     )
 
     private suspend fun removeDeletingComic(comicId: String) = withComicLock(comicId) {

@@ -32,6 +32,8 @@ private const val DOWNLOAD_COUNTS_SQL = """
     WHERE c.comicId = :comicId GROUP BY c.comicId
 """
 
+data class ComicFailedPictures(val comicId: String, val failedCount: Int)
+
 @Dao
 abstract class DownloadDao {
     @Query("""
@@ -41,6 +43,9 @@ abstract class DownloadDao {
     """)
     abstract fun observeComics(folder: String? = null, search: String = ""): Flow<List<DownloadComic>>
 
+    @Query("SELECT * FROM download_comics WHERE status != 'deleting' ORDER BY createdAt, comicId")
+    abstract suspend fun getNonDeletingComics(): List<DownloadComic>
+
     @Query("SELECT DISTINCT folder FROM download_comics WHERE status != 'deleting' AND folder != '' ORDER BY folder")
     abstract fun observeFolders(): Flow<List<String>>
 
@@ -49,6 +54,12 @@ abstract class DownloadDao {
 
     @Query("SELECT * FROM download_comics WHERE comicId = :comicId")
     abstract suspend fun getComic(comicId: String): DownloadComic?
+
+    @Query("SELECT * FROM download_comic_info WHERE comicId = :comicId")
+    abstract fun observeComicInfo(comicId: String): Flow<DownloadComicInfo?>
+
+    @Query("SELECT * FROM download_comic_info WHERE comicId = :comicId")
+    abstract suspend fun getComicInfo(comicId: String): DownloadComicInfo?
 
     @Query("SELECT * FROM download_comics WHERE status IN ('queued', 'running') ORDER BY createdAt, comicId LIMIT 1")
     abstract suspend fun getNextComic(): DownloadComic?
@@ -89,12 +100,44 @@ abstract class DownloadDao {
     @Query(DOWNLOAD_COUNTS_SQL)
     abstract fun observeCounts(comicId: String): Flow<DownloadCounts?>
 
+    @Query("SELECT comicId, COUNT(*) AS failedCount FROM download_pictures WHERE status = 'failed' GROUP BY comicId")
+    abstract fun observeFailedPictureCounts(): Flow<List<ComicFailedPictures>>
+
     @Query(DOWNLOAD_COUNTS_SQL)
     abstract suspend fun getCounts(comicId: String): DownloadCounts?
 
     // Upsert, not INSERT OR REPLACE: replacing a parent would cascade-delete its existing children.
     @Upsert
     abstract suspend fun upsertComic(comic: DownloadComic)
+
+    @Upsert
+    abstract suspend fun upsertComicInfo(info: DownloadComicInfo)
+
+    @Query("""
+        UPDATE download_comics SET title = :title, author = :author, description = :description,
+            categoriesJson = :categoriesJson, tagsJson = :tagsJson
+        WHERE comicId = :comicId
+    """)
+    protected abstract suspend fun updateComicMetadata(
+        comicId: String, title: String, author: String, description: String,
+        categoriesJson: String, tagsJson: String,
+    )
+
+    /** Never resurrect a removed download or overwrite its queue state while saving server information. */
+    @Transaction
+    open suspend fun saveComicInfo(
+        info: DownloadComicInfo, metadata: DownloadComic? = null, activeOnly: Boolean = false,
+    ): Boolean {
+        require(metadata == null || metadata.comicId == info.comicId)
+        val comic = getComic(info.comicId) ?: return false
+        if (comic.status == DownloadStatus.DELETING || activeOnly && comic.status !in activeStates) return false
+        upsertComicInfo(info)
+        if (metadata != null) {
+            updateComicMetadata(info.comicId, metadata.title, metadata.author, metadata.description,
+                metadata.categoriesJson, metadata.tagsJson)
+        }
+        return true
+    }
 
     @Upsert
     abstract suspend fun upsertEps(eps: List<DownloadEp>)

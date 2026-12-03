@@ -1,7 +1,5 @@
 package app.picacgmd.feature.games
 
-import app.picacgmd.core.designsystem.window.secureDialogProperties
-
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +20,6 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.KeyboardDoubleArrowLeft
 import androidx.compose.material.icons.outlined.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -30,7 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -69,6 +65,7 @@ import app.picacgmd.core.designsystem.component.MetaInfo
 import app.picacgmd.core.designsystem.component.StatusPane
 import app.picacgmd.core.network.PicaImage
 import app.picacgmd.di.LocalAppContainer
+import app.picacgmd.feature.comics.JumpToPageDialog
 import app.picacgmd.feature.comics.formatCount
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -194,7 +191,6 @@ internal fun GameLoadState(loading: Boolean, error: String?, empty: String, modi
 @Composable
 internal fun GamePagination(page: Int, pages: Int, loading: Boolean, onPage: (Int) -> Unit, modifier: Modifier = Modifier) {
     var jump by remember { mutableStateOf(false) }
-    var target by remember { mutableStateOf("") }
     HorizontalFloatingToolbar(modifier = modifier, expanded = true) {
         AppIconButton({ onPage(1) }, enabled = !loading && page > 1) {
             Icon(Icons.Outlined.KeyboardDoubleArrowLeft, "首页")
@@ -206,7 +202,7 @@ internal fun GamePagination(page: Int, pages: Int, loading: Boolean, onPage: (In
         Box(
             Modifier
                 .clip(MaterialTheme.shapes.large)
-                .clickable(enabled = !loading) { target = page.toString(); jump = true }
+                .clickable(enabled = !loading) { jump = true }
                 .heightIn(min = 48.dp)
                 .padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
@@ -223,11 +219,10 @@ internal fun GamePagination(page: Int, pages: Int, loading: Boolean, onPage: (In
             Icon(Icons.Outlined.KeyboardDoubleArrowRight, "末页")
         }
     }
-    if (jump) AlertDialog(
-        properties = secureDialogProperties(),
-        onDismissRequest = { jump = false }, title = { Text("跳转页码") },
-        text = { OutlinedTextField(target, { target = it.filter(Char::isDigit) }, label = { Text("1–$pages") }, singleLine = true) },
-        confirmButton = { AppTextButton({ target.toIntOrNull()?.takeIf { it in 1..pages }?.let(onPage); jump = false }, enabled = target.toIntOrNull()?.let { it in 1..pages } == true) { Text("跳转") } },
-        dismissButton = { AppTextButton({ jump = false }) { Text("取消") } },
+    if (jump) JumpToPageDialog(
+        pages = pages,
+        current = page,
+        onDismiss = { jump = false },
+        onJump = { target -> jump = false; onPage(target) },
     )
 }

@@ -67,6 +67,31 @@ internal class DownloadManagerTest {
         assertEquals(listOf(first, last), manager.observeChapters("comic").first())
     }
 
+    @Test
+    fun failedPictureCountsUpdateAfterRetryAndDeletionAndOmitComicsWithoutFailures() = runTest {
+        val dao = FakeDownloadDao()
+        val manager = facade(dao)
+        val failed = DownloadPicture("a1", "a", "ep-a", 1, 1, "server", "a1", status = DownloadStatus.FAILED)
+        listOf("a", "b", "c").forEach {
+            dao.upsertComic(DownloadComic(it, it))
+            dao.upsertEps(listOf(DownloadEp("ep-$it", it, 1, "Chapter", status = DownloadStatus.FAILED)))
+        }
+        dao.upsertPictures(listOf(failed, failed.copy(pictureId = "a2", pictureIndex = 2),
+            failed.copy(pictureId = "b1", comicId = "b", epId = "ep-b"),
+            failed.copy(pictureId = "c1", comicId = "c", epId = "ep-c", status = DownloadStatus.DONE)))
+
+        val emissions = mutableListOf<Map<String, Int>>()
+        val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+            manager.observeFailedPictureCounts().take(3).toList(emissions)
+        }
+        dao.retryEp("ep-a", updatedAt = 100)
+        dao.transitionComic("b", DownloadStatus.DELETING, updatedAt = 101)
+        dao.deleteComic("b")
+        job.join()
+
+        assertEquals(listOf(mapOf("a" to 2, "b" to 1), mapOf("b" to 1), emptyMap()), emissions)
+    }
+
     // Exercise only DAO delegation; the Context-dependent engine, notifications and scheduling stay unconstructed.
     private fun facade(dao: FakeDownloadDao): DownloadManager {
         val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe

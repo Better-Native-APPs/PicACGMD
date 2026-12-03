@@ -19,8 +19,10 @@ internal class DownloadActions(
         enqueue { manager.enqueueBatch(comics) }
     }
 
-    fun enqueueChapters(comic: ComicInfo, eps: List<Ep>) {
-        enqueue { manager.enqueue(comic, eps) }
+    fun enqueueChapters(comic: ComicInfo, eps: List<Ep>) = enqueueChapters(comic, eps, null)
+
+    fun enqueueChapters(comic: ComicInfo, eps: List<Ep>, catalogue: List<Ep>?) {
+        enqueue { manager.enqueue(comic, eps, catalogue = catalogue) }
     }
 
     private fun enqueue(block: suspend () -> Unit) {

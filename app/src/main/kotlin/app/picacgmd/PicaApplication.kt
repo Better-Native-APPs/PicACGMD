@@ -7,6 +7,7 @@ import app.picacgmd.backup.SystemBackupRestore
 import app.picacgmd.core.domain.di.AppContainer
 import app.picacgmd.core.domain.download.DownloadManager
 import app.picacgmd.core.domain.download.DownloadManagerOwner
+import app.picacgmd.core.domain.session.SessionState
 import app.picacgmd.feature.sync.isSyncWifiAvailable
 import app.picacgmd.feature.sync.requestHistorySyncAfterSessionReady
 import app.picacgmd.reader.ReaderPersistence
@@ -40,6 +41,17 @@ class PicaApplication : Application(), DownloadManagerOwner {
         ReaderPersistence.bindHistorySync(appContainer.webDavSync::requestAutomaticSync)
         SingletonImageLoader.setSafe { appContainer.imageLoader }
         applicationScope.launch { downloadManager.start() }
+        applicationScope.launch {
+            try {
+                val session = appContainer.sessionManager
+                session.awaitReady()
+                if (session.state.value is SessionState.SignedIn) downloadManager.completeStoredComics()
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                Log.w("PicACGMD", "Stored download metadata completion failed", exception)
+            }
+        }
         applicationScope.launch {
             requestHistorySyncAfterSessionReady(appContainer.webDavSync, appContainer.sessionManager::awaitReady,
                 appContainer.webDavSync::recordAutomaticFailure)

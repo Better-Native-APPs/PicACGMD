@@ -132,6 +132,7 @@ fun DiscoverScreen(
         ) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val columns = categoryColumns(preferences?.categoryColumnCount ?: 0, maxWidth.value)
+                val localCategories = remember(preferences) { localHomeCategories(preferences ?: AppSettings.DEFAULT) }
                 LazyColumn(Modifier.fillMaxSize()) {
                     // Built-in channels need no server data; local pin preferences also apply while loading or offline.
                     item(key = "channels", contentType = "channels") {
@@ -152,7 +153,7 @@ fun DiscoverScreen(
                     }
                     // Local browse entries remain available before categories load or after a failure.
                     itemsIndexed(
-                        items = (content?.categories ?: BuiltInHomeCategories).chunked(columns),
+                        items = (content?.categories ?: localCategories).chunked(columns),
                         key = { index, _ -> "category-row-$columns-$index" },
                         contentType = { _, _ -> "category-row" },
                     ) { _, row ->
@@ -286,6 +287,7 @@ internal fun CategoryRow(
                 imageUrl = category.thumbUrl,
                 onClick = homeCategoryClick(category, onChannelClick, onCategoryClick, onAllComicsClick),
                 modifier = Modifier.weight(1f),
+                channel = category.kind.channel,
             )
         }
         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -303,6 +305,14 @@ private fun homeCategoryClick(
     HomeCategoryKind.GAMES -> ({ onChannelClick(HomeChannel.Games) })
     HomeCategoryKind.CATEGORY -> ({ onCategoryClick(category.name) })
 }
+
+/** The built-in channel a grid entry opens, whose emblem its tile then carries. */
+private val HomeCategoryKind.channel: HomeChannel?
+    get() = when (this) {
+        HomeCategoryKind.RANDOM -> HomeChannel.Random
+        HomeCategoryKind.GAMES -> HomeChannel.Games
+        HomeCategoryKind.ALL_COMICS, HomeCategoryKind.CATEGORY -> null
+    }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Preview(showBackground = true, widthDp = 412, heightDp = 860)

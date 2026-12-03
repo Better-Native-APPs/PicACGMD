@@ -11,22 +11,23 @@ import androidx.room.TypeConverters
     entities = [
         ViewHistory::class,
         DownloadComic::class,
+        DownloadComicInfo::class,
         DownloadEp::class,
         DownloadPicture::class,
         SearchHistory::class,
         ApiCache::class,
-        RemoteImage::class,
         TagFavourite::class,
         Subscription::class,
         HistoryTombstone::class,
     ],
-    version = 6,
+    version = 7,
     autoMigrations = [
         AutoMigration(from = 1, to = 2, spec = DropObsoleteFoldersSpec::class),
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4, spec = DropLocalLibrarySpec::class),
         AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6, spec = HistorySyncMigrationSpec::class),
+        AutoMigration(from = 6, to = 7, spec = DropRemoteImagesSpec::class),
     ],
     exportSchema = true,
 )
@@ -36,7 +37,6 @@ abstract class PicaDatabase : RoomDatabase() {
     abstract fun downloadDao(): DownloadDao
     abstract fun searchHistoryDao(): SearchHistoryDao
     abstract fun apiCacheDao(): ApiCacheDao
-    abstract fun remoteImageDao(): RemoteImageDao
     abstract fun tagFavouriteDao(): TagFavouriteDao
     abstract fun subscriptionDao(): SubscriptionDao
 

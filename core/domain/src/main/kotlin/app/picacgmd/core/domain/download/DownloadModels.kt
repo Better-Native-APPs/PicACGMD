@@ -6,6 +6,14 @@ import app.picacgmd.core.data.db.DownloadEp
 /** A null chapter selection means all chapters, resolved after the request is persisted. */
 data class DownloadRequest(val comic: DownloadComic, val eps: List<DownloadEp>? = null)
 
+/** What is wrong with the place downloads are kept. */
+data class DownloadStorageProblem(
+    /** The chosen folder could not be used and new downloads go to app storage instead. */
+    val newDownloadsUseAppStorage: Boolean,
+    /** Downloads whose folder can no longer be read. */
+    val unreadableDownloads: Int,
+)
+
 data class DownloadNetworkState(val connected: Boolean, val unmetered: Boolean) {
     companion object {
         val OFFLINE: DownloadNetworkState = DownloadNetworkState(connected = false, unmetered = false)
@@ -22,7 +30,6 @@ data class DownloadProgress(
     val failedPictures: Int = 0,
     val downloadedBytes: Long = 0,
     val bytesPerSecond: Long = 0,
-    val currentComicTitle: String? = null,
     val currentEpTitle: String? = null,
     val waitingForUnmetered: Boolean = false,
     val configuredThreads: Int = 4,

@@ -18,6 +18,7 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -33,6 +34,8 @@ class DownloadFileStore(private val rootProvider: () -> File) {
     private val backends = ConcurrentHashMap<String, DownloadStorageBackend>()
     private val mutableStorageNotice = MutableStateFlow<String?>(null)
     val storageNotice = mutableStorageNotice.asStateFlow()
+    private val mutableStorageAccessFailures = MutableStateFlow(0L)
+    internal val storageAccessFailures = mutableStorageAccessFailures.asStateFlow()
 
     internal constructor(
         rootProvider: () -> File,
@@ -68,9 +71,17 @@ class DownloadFileStore(private val rootProvider: () -> File) {
 
     internal fun validateTree(treeUri: String) { backend(treeUri).checkAccess(write = true) }
 
+    internal fun canReadRoot(treeUri: String): Boolean = try {
+        backend(treeUri).checkAccess(write = false)
+        true
+    } catch (_: DownloadStorageAccessException) {
+        false
+    }
+
     fun reportStorageAccessFailure(exception: DownloadStorageAccessException) {
         backends.remove(exception.treeUri)
         mutableStorageNotice.value = "下载目录授权已失效，新下载将使用应用内部存储；已有下载请重新授权原目录"
+        mutableStorageAccessFailures.update { it + 1 }
     }
 
     fun clearStorageNotice() { mutableStorageNotice.value = null }
@@ -86,6 +97,12 @@ class DownloadFileStore(private val rootProvider: () -> File) {
         val storage = backend(comic.storageRoot)
         storage.checkAccess(write = true)
         return DownloadDestination(storage, "${comic.comicId}/logo", comic.thumbFilePath.takeIf(::isStoredLocation))
+    }
+
+    internal fun avatarDestination(comic: DownloadComic, savedPath: String?): DownloadDestination {
+        val storage = backend(comic.storageRoot)
+        storage.checkAccess(write = true)
+        return DownloadDestination(storage, "${comic.comicId}/avatar", savedPath?.takeIf(::isStoredLocation))
     }
 
     internal fun pictureDestination(comic: DownloadComic, picture: DownloadPicture): DownloadDestination {
@@ -104,13 +121,23 @@ class DownloadFileStore(private val rootProvider: () -> File) {
         else -> DownloadedFileLocation.OnDisk(checkNotNull(backend(comic.storageRoot).localFile(path)))
     }
 
-    fun coverLocation(comic: DownloadComic): DownloadedFileLocation? {
+    fun coverLocation(comic: DownloadComic): DownloadedFileLocation? = readableLocation(comic, comic.thumbFilePath)
+
+    fun avatarLocation(comic: DownloadComic, path: String?): DownloadedFileLocation? =
+        path?.let { readableLocation(comic, it) }
+
+    private fun readableLocation(comic: DownloadComic, path: String): DownloadedFileLocation? {
         requireReadAccess(comic)
-        if (comic.storageRoot?.startsWith("content://") == true && !isStoredLocation(comic.thumbFilePath)) return null
-        val location = readLocation(comic, comic.thumbFilePath)
+        if (comic.storageRoot?.startsWith("content://") == true && !isStoredLocation(path)) return null
+        val location = readLocation(comic, path)
         return when (location) {
-            is DownloadedFileLocation.OnDisk -> location.takeIf { it.file.isFile && it.file.length() > 0 }
-            is DownloadedFileLocation.Document -> location.takeIf { backend(comic.storageRoot).exists(it.uri) }
+            is DownloadedFileLocation.OnDisk -> location.takeIf {
+                it.file.isFile && it.file.length() > 0 && it.file.inputStream().use { stream -> stream.read() >= 0 }
+            }
+            is DownloadedFileLocation.Document -> location.takeIf {
+                val storage = backend(comic.storageRoot)
+                storage.exists(it.uri) && storage.openRead(it.uri).use { stream -> stream.read() >= 0 }
+            }
         }
     }
 
@@ -119,13 +146,6 @@ class DownloadFileStore(private val rootProvider: () -> File) {
     fun comicDirectory(comicId: String): File {
         requireComicId(comicId)
         return File(rootDirectory(), comicId)
-    }
-
-    fun coverFile(comicId: String): File = File(comicDirectory(comicId), "logo")
-
-    fun pictureFile(comicId: String, epOrder: Int, pictureIndex: Int): File {
-        require(epOrder > 0 && pictureIndex > 0) { "Chapter order and picture index must be one-based" }
-        return File(comicDirectory(comicId), "$epOrder/$pictureIndex")
     }
 
     /** The marker preserves an 'all chapters' request when appending to an existing partial download. */

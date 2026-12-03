@@ -11,8 +11,8 @@ android {
 
     defaultConfig {
         applicationId = "app.picacgmd"
-        versionCode = 112
-        versionName = "1.1.2"
+        versionCode = 113
+        versionName = "1.1.3"
     }
 
     signingConfigs {
@@ -43,6 +43,13 @@ android {
     }
 
     androidResources { localeFilters += "zh-rCN" }
+
+    packaging {
+        resources {
+            // Version stamps of the bundled libraries and a debugger helper of kotlinx.coroutines: nothing reads them on a device.
+            excludes += setOf("META-INF/*.version", "DebugProbesKt.bin")
+        }
+    }
 
     testOptions {
         unitTests {
@@ -77,8 +84,6 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
-    // Only the XML launch/splash theme uses Material Views.
-    implementation(libs.material.views)
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.kotlin.test.junit)

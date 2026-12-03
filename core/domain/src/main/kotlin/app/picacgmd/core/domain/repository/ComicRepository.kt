@@ -112,8 +112,6 @@ class ComicRepository(
     suspend fun random(): FilteredComics = filter(session.withApi { it.randomComics() })
     suspend fun hotKeywords(): List<String> = session.withApi { it.hotKeywords() }
 
-    suspend fun isHidden(comic: ComicInfo): Boolean = filter(listOf(comic.toSimple())).hiddenCount > 0
-
     suspend fun filter(comics: List<ComicSimple>, preferences: AppSettings? = null): FilteredComics {
         val snapshot = preferences ?: settings.first()
         val viewed = if (snapshot.hideViewedComics && comics.isNotEmpty())

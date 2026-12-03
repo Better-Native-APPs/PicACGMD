@@ -164,9 +164,9 @@ internal object BackupDatabaseFixture {
     const val TOMBSTONE_DELETED_AT = 13_000L
     const val CACHE_MARKER = "private-api-cache-marker"
     val libraryTables = listOf("view_history", "search_history", "tag_favourites", "subscriptions", "history_tombstones")
-    val deviceTables = listOf("download_comics", "download_eps", "download_pictures", "api_cache", "remote_images")
+    val deviceTables = listOf("download_comics", "download_comic_info", "download_eps", "download_pictures", "api_cache")
 
-    fun create(file: File, version: Int = 6): SQLiteDatabase {
+    fun create(file: File, version: Int = 7): SQLiteDatabase {
         check(file.parentFile!!.isDirectory || file.parentFile!!.mkdirs())
         val schema = schema(version)
         return SQLiteDatabase.openOrCreateDatabase(file, null).apply {
@@ -175,9 +175,10 @@ internal object BackupDatabaseFixture {
                 val entity = entities.getJSONObject(index)
                 val name = entity.getString("tableName")
                 execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", name))
-                val indices = entity.getJSONArray("indices")
-                for (entry in 0 until indices.length()) {
-                    execSQL(indices.getJSONObject(entry).getString("createSql").replace("\${TABLE_NAME}", name))
+                entity.optJSONArray("indices")?.let { indices ->
+                    for (entry in 0 until indices.length()) {
+                        execSQL(indices.getJSONObject(entry).getString("createSql").replace("\${TABLE_NAME}", name))
+                    }
                 }
             }
             val queries = schema.getJSONArray("setupQueries")
@@ -193,7 +194,7 @@ internal object BackupDatabaseFixture {
             for (index in 0 until entities.length()) {
                 val entity = entities.getJSONObject(index)
                 val table = entity.getString("tableName")
-                if (table !in libraryTables && table !in deviceTables) continue
+                if (table !in libraryTables && table !in deviceTables && table != "remote_images") continue
                 val fields = entity.getJSONArray("fields")
                 val values = ContentValues()
                 for (fieldIndex in 0 until fields.length()) {
@@ -214,6 +215,11 @@ internal object BackupDatabaseFixture {
                         "comicId" to COMIC, "title" to "恢复的追更", "lastKnownEpsCount" to 6, "unseen" to 1, "newEpCount" to 2,
                     )
                     "download_comics" -> mapOf("comicId" to COMIC, "title" to "缺失的下载", "status" to "done")
+                    "download_comic_info" -> mapOf(
+                        "comicId" to COMIC, "infoJson" to "{\"_id\":\"$COMIC\",\"title\":\"Stored title\"}",
+                        "epsJson" to "[{\"_id\":\"ep-1\",\"order\":3,\"title\":\"Stored chapter\"}]",
+                        "avatarPath" to "content://missing/avatar", "avatarFormat" to "gif", "savedAt" to 10_000,
+                    )
                     "download_eps" -> mapOf("epId" to "ep-1", "comicId" to COMIC, "epOrder" to 3, "status" to "done")
                     "download_pictures" -> mapOf(
                         "pictureId" to "picture-1", "comicId" to COMIC, "epId" to "ep-1", "epOrder" to 3,
@@ -260,7 +266,11 @@ internal object BackupDatabaseFixture {
 
     fun count(file: File, table: String): Int = SQLiteDatabase.openDatabase(
         file.path, null, SQLiteDatabase.OPEN_READONLY,
-    ).use { database -> database.rawQuery("SELECT COUNT(*) FROM `$table`", null).use { it.moveToFirst(); it.getInt(0) } }
+    ).use { database ->
+        val exists = database.rawQuery("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", arrayOf(table))
+            .use { it.moveToFirst() }
+        if (!exists) 0 else database.rawQuery("SELECT COUNT(*) FROM `$table`", null).use { it.moveToFirst(); it.getInt(0) }
+    }
 
     private fun schema(version: Int): JSONObject {
         val root = generateSequence(File(".").canonicalFile) { it.parentFile }

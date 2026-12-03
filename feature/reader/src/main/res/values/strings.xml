@@ -14,7 +14,6 @@
     <string name="reader_retry">重试</string>
     <string name="reader_switch_server">换分流</string>
 
-    <string name="reader_chapter_loading">正在打开</string>
     <string name="reader_chapter_failed">章节加载失败</string>
     <string name="reader_chapter_failed_detail">请检查网络</string>
     <string name="reader_chapter_empty">本话没有图片</string>

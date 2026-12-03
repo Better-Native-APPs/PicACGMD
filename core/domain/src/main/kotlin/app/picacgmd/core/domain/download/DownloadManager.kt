@@ -68,6 +68,7 @@ class DownloadManager(
         stagingRootProvider = { File(this.context.cacheDir, "download-staging") },
         treeBackendProvider = { tree -> TreeDownloadBackend(AndroidDownloadTreeAccess(this.context.contentResolver, Uri.parse(tree))) },
     )
+    private val storageMonitor = DownloadStorageMonitor(dao, files, settingsRepository)
     private val engine = DownloadEngine(
         apiProvider = apiProvider,
         imageClientProvider = imageClientProvider,
@@ -76,8 +77,10 @@ class DownloadManager(
         network = observeDownloadNetwork(this.context),
         files = files,
         imageUrlProvider = imageUrlProvider,
-        onStorageFallback = settingsRepository::clearDownloadTreeUriIfMatches,
+        onStorageFallback = { storageMonitor.validateDownloadLocation() },
     )
+    /** Unlike the one-shot file notice, this remains set until the underlying problem is resolved. */
+    val storageProblem: StateFlow<DownloadStorageProblem?> = storageMonitor.storageProblem
     val progress: StateFlow<DownloadProgress> = engine.progress
     val waitingForUnmetered: Flow<Boolean> = combine(
         settingsRepository.settings.map { it.downloadWifiOnly },
@@ -87,6 +90,7 @@ class DownloadManager(
     @Volatile private var userActionAt: Long? = null
 
     init {
+        scope.launch(Dispatchers.IO) { storageMonitor.observeAccessFailures() }
         scope.launch {
             settingsRepository.settings.map { it.downloadWifiOnly }.distinctUntilChanged().drop(1).collect {
                 cancelWifiWaiter()
@@ -99,12 +103,14 @@ class DownloadManager(
         enqueueBatch(listOf(DownloadRequest(comic, eps)))
     }
 
-    suspend fun enqueue(comic: ComicInfo, eps: List<Ep>? = null, folder: String = "") {
-        enqueue(comic.downloadSnapshot(folder), eps?.map { it.downloadSnapshot(comic.id) })
+    suspend fun enqueue(comic: ComicInfo, eps: List<Ep>? = null, folder: String = "", catalogue: List<Ep>? = null) {
+        engine.enqueue(comic, eps, folder, catalogue)
+        start()
     }
 
     suspend fun enqueue(comic: ComicSimple, eps: List<Ep>? = null, folder: String = "") {
-        enqueue(comic.downloadSnapshot(folder), eps?.map { it.downloadSnapshot(comic.id) })
+        engine.enqueue(comic, eps, folder)
+        start()
     }
 
     suspend fun enqueueBatch(comics: List<ComicSimple>, folder: String = "") {
@@ -130,6 +136,7 @@ class DownloadManager(
 
     suspend fun delete(comicId: String) {
         engine.delete(comicId)
+        validateDownloadLocation()
         cancelWifiWaiterWhenIdle()
     }
 
@@ -142,13 +149,11 @@ class DownloadManager(
 
     /** Changing this setting never moves existing downloads or releases their retained tree grants. */
     suspend fun setDownloadLocation(treeUri: String?) = withContext(Dispatchers.IO) {
-        if (treeUri != null) files.validateTree(treeUri)
-        settingsRepository.setDownloadTreeUri(treeUri)
+        storageMonitor.setDownloadLocation(treeUri)
     }
 
     suspend fun validateDownloadLocation() = withContext(Dispatchers.IO) {
-        val tree = settingsRepository.settings.first().downloadTreeUri ?: return@withContext
-        files.selectStorageRoot(tree).unavailableTree?.let { settingsRepository.clearDownloadTreeUriIfMatches(it) }
+        storageMonitor.validateDownloadLocation()
     }
 
     suspend fun pauseAll() {
@@ -170,7 +175,19 @@ class DownloadManager(
 
     fun observeCounts(comicId: String): Flow<DownloadCounts?> = dao.observeCounts(comicId)
 
+    /** Comics without failed pictures are absent. */
+    fun observeFailedPictureCounts(): Flow<Map<String, Int>> = dao.observeFailedPictureCounts()
+        .map { rows -> rows.associate { it.comicId to it.failedCount } }
+        .distinctUntilChanged()
+
     fun observeComic(comicId: String): Flow<DownloadComic?> = dao.observeComic(comicId)
+
+    fun observeStoredComic(comicId: String): Flow<StoredComic?> = engine.observeStoredComic(comicId)
+
+    suspend fun refreshStoredComic(comic: ComicInfo, eps: List<Ep>? = null) = engine.refreshStoredComic(comic, eps)
+
+    /** Completes older snapshots in the background, stopping at the first network failure. */
+    suspend fun completeStoredComics(): Int = engine.completeStoredComics()
 
     suspend fun getComic(comicId: String): DownloadComic? = dao.getComic(comicId)
 
@@ -240,15 +257,16 @@ class DownloadManager(
     }
 }
 
-private fun ComicInfo.downloadSnapshot(folder: String) = DownloadComic(
+internal fun ComicInfo.downloadSnapshot(folder: String) = DownloadComic(
     comicId = id, title = title, author = author, thumbFileServer = thumb?.fileServer.orEmpty(),
     thumbPath = thumb?.path.orEmpty(), categoriesJson = PicaJson.encodeToString(categories),
     tagsJson = PicaJson.encodeToString(tags), description = description, folder = folder,
 )
 
-private fun ComicSimple.downloadSnapshot(folder: String) = DownloadComic(
+internal fun ComicSimple.downloadSnapshot(folder: String) = DownloadComic(
     comicId = id, title = title, author = author, thumbFileServer = thumb?.fileServer.orEmpty(),
-    thumbPath = thumb?.path.orEmpty(), categoriesJson = PicaJson.encodeToString(categories), folder = folder,
+    thumbPath = thumb?.path.orEmpty(), categoriesJson = PicaJson.encodeToString(categories),
+    tagsJson = PicaJson.encodeToString(tags), folder = folder,
 )
 
-private fun Ep.downloadSnapshot(comicId: String) = DownloadEp(epId = id, comicId = comicId, epOrder = order, title = title)
+internal fun Ep.downloadSnapshot(comicId: String) = DownloadEp(epId = id, comicId = comicId, epOrder = order, title = title)

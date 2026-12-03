@@ -60,6 +60,29 @@ class DatabaseMigrationTest {
         assertTrue(statements.none { dataWrite.containsMatchIn(it.trim()) }, "Remaining tables must not be rewritten")
     }
 
+    @Test
+    fun versionSixUpgradeKeepsExistingDataAndReplacesOnlyTheUnusedImageCache() {
+        val migration = PicaDatabase_AutoMigration_6_7_Impl()
+        assertEquals(6, migration.startVersion)
+        assertEquals(7, migration.endVersion)
+        val statements = recordStatements { migration.migrate(it) }
+        val created = statements.filter { it.startsWith("CREATE TABLE") }
+        assertEquals(1, created.size)
+        val info = created.single()
+        assertTrue("`download_comic_info`" in info)
+        assertTrue("PRIMARY KEY(`comicId`)" in info)
+        assertTrue("REFERENCES `download_comics`(`comicId`)" in info)
+        assertTrue("ON DELETE CASCADE" in info)
+        listOf("infoJson", "epsJson", "savedAt", "avatarPath", "avatarFormat", "checkedAt").forEach {
+            assertTrue("`$it`" in info)
+        }
+        val dropped = statements.filter { it.startsWith("DROP TABLE") }.map {
+            it.replace("`", "").removePrefix("DROP TABLE IF EXISTS ").removePrefix("DROP TABLE ").trimEnd(';')
+        }
+        assertEquals(listOf("remote_images"), dropped)
+        assertTrue(statements.none { Regex("^(ALTER|INSERT|UPDATE|DELETE|REPLACE)\\b").containsMatchIn(it) })
+    }
+
     private fun recordStatements(migrate: (SQLiteConnection) -> Unit): List<String> {
         val statements = mutableListOf<String>()
         val connection = Proxy.newProxyInstance(

@@ -112,7 +112,6 @@ fun MeScreen(
     onOpenAnnouncements: () -> Unit = {},
     onOpenMessageBoard: () -> Unit = {},
     onBack: (() -> Unit)? = null,
-    onLoggedOut: () -> Unit = {},
 ) {
     val container = LocalAppContainer.current
     val context = LocalContext.current
@@ -345,7 +344,6 @@ fun MeScreen(
                         dialog = null
                         act("退出失败", null) {
                             container.sessionManager.logout()
-                            onLoggedOut()
                         }
                     },
                     colors = ButtonDefaults.buttonColors(

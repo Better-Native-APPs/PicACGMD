@@ -35,6 +35,25 @@ data class DownloadComic(
 )
 
 @Entity(
+    tableName = "download_comic_info",
+    foreignKeys = [ForeignKey(
+        entity = DownloadComic::class,
+        parentColumns = ["comicId"],
+        childColumns = ["comicId"],
+        onDelete = ForeignKey.CASCADE,
+    )],
+)
+data class DownloadComicInfo(
+    @PrimaryKey val comicId: String,
+    @ColumnInfo(defaultValue = "''") val infoJson: String = "",
+    @ColumnInfo(defaultValue = "''") val epsJson: String = "",
+    @ColumnInfo(defaultValue = "0") val savedAt: Long = 0,
+    @ColumnInfo(defaultValue = "NULL") val avatarPath: String? = null,
+    @ColumnInfo(defaultValue = "NULL") val avatarFormat: String? = null,
+    @ColumnInfo(defaultValue = "0") val checkedAt: Long = 0,
+)
+
+@Entity(
     tableName = "download_eps",
     foreignKeys = [ForeignKey(
         entity = DownloadComic::class,

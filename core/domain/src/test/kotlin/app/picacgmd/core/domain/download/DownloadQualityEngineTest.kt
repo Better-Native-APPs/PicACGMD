@@ -5,10 +5,10 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
-import app.picacgmd.core.data.db.DownloadComic
-import app.picacgmd.core.data.db.DownloadEp
 import app.picacgmd.core.data.db.DownloadStatus
 import app.picacgmd.core.data.settings.SettingsRepository
+import app.picacgmd.core.network.ComicInfo
+import app.picacgmd.core.network.Ep
 import app.picacgmd.core.network.PicaApi
 import java.io.File
 import java.nio.file.Files
@@ -127,9 +127,10 @@ class DownloadQualityEngineTest {
         progressClockMillis = { scope.testScheduler.currentTime },
     )
 
-    private suspend fun enqueue(engine: DownloadEngine) = engine.enqueue(listOf(
-        DownloadRequest(DownloadComic("comic", "测试漫画"), listOf(DownloadEp("ep-1", "comic", 1, "第一话"))),
-    ))
+    private suspend fun enqueue(engine: DownloadEngine) = engine.enqueue(
+        ComicInfo(id = "comic", title = "测试漫画"), listOf(Ep("ep-1", "第一话", 1)),
+        catalogue = listOf(Ep("ep-1", "第一话", 1)),
+    )
 
     private fun pageRequests() = requests.filter { it.url.encodedPath.endsWith("/pages") }
 

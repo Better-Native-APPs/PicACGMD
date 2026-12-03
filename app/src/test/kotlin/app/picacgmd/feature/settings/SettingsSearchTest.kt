@@ -29,6 +29,25 @@ class SettingsSearchTest {
     private val opened = mutableListOf<SettingsPage>()
 
     @Test
+    fun automaticRouteSyncIsFoundByNameAndOpensTheNetworkPage() {
+        compose()
+        search("自动同步分流")
+
+        composeRule.onNode(hasText("自动同步分流") and hasText("网络 › 分流", substring = true)).performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(SettingsPage.Network), opened)
+    }
+
+    @Test
+    fun automaticRouteSyncIsFoundByItsOpeningAnd24HourRule() {
+        compose()
+        listOf("分流窗口", "24 小时").forEach { query ->
+            search(query)
+            composeRule.onAllNodesWithText("自动同步分流").assertCountEquals(1)
+        }
+    }
+
+    @Test
     fun theSyncPanelIsFoundByNameAndOpensTheDataPage() {
         compose()
         search("webdav")
@@ -111,6 +130,15 @@ class SettingsSearchTest {
 
         composeRule.onAllNodesWithText("网络 › 看图 · 用于在线阅读；下载画质在下载设置中选择").assertCountEquals(1)
         composeRule.onAllNodesWithText("仅影响在线图片，下载为原图", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun retiredDownloadCommentsSettingIsNotFoundInSearch() {
+        compose()
+        search("评论")
+        composeRule.onAllNodesWithText("下载详情显示评论").assertCountEquals(0)
+        search("下载详情显示评论")
+        composeRule.onAllNodes(hasText("下载详情显示评论") and !hasSetTextAction()).assertCountEquals(0)
     }
 
     private fun compose() {

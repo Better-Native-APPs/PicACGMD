@@ -134,7 +134,7 @@ private val SearchIndex: List<SettingsEntry> = buildList {
     )
     add(
         SettingsPage.Reading, "默认阅读方式",
-        "阅读模式" to "条漫、相册、双页", "阅读方向" to "从上到下、从左到右、从右到左",
+        "阅读模式" to "条漫、翻页、双页、自由", "阅读方向" to "从上到下、从左到右、从右到左",
         "双页排列" to "仅用于双页相册", "阅读器背景" to "黑、灰、纸、白", "图片滤镜" to "正常、灰度、复古",
         "进度条位置" to "底部、左侧、右侧",
     )
@@ -170,7 +170,6 @@ private val SearchIndex: List<SettingsEntry> = buildList {
     add(
         SettingsPage.Downloads, "自动化",
         "收藏时自动下载" to "下载全部章节", "自动下载仅限不计流量的网络" to "自动下载也只用 Wi-Fi 等不计流量的网络", "取消收藏时删除下载" to "",
-        "下载详情显示评论" to "需要联网加载",
     )
     add(
         SettingsPage.Downloads, "位置",
@@ -178,7 +177,9 @@ private val SearchIndex: List<SettingsEntry> = buildList {
     )
     add(
         SettingsPage.Network, "分流",
-        "分流" to "切换分流和图片分流、测速、从官方同步", "用 API 加载图片" to "图片分流不可用时启用",
+        "分流" to "切换分流和图片分流、测速、从官方同步",
+        "自动同步分流" to "打开分流窗口时，距上次从官方同步超过 24 小时就自动同步一次",
+        "用 API 加载图片" to "图片分流不可用时启用",
     )
     add(
         SettingsPage.Network, "看图",

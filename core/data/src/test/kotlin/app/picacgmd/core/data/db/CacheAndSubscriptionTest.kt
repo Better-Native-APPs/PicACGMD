@@ -7,13 +7,11 @@ import kotlin.test.assertTrue
 
 class CacheAndSubscriptionTest {
     @Test
-    fun categoriesAndCollectionsExpireAtExactlyThreeHours() {
+    fun categoriesExpireAtExactlyThreeHours() {
         val now = 1_000L
         val categories = ApiCache.categories("{}", now)
-        val collections = ApiCache.collections("[]", now)
         assertEquals(10_800_000L, ApiCache.CATEGORIES_COLLECTIONS_TTL_MILLIS)
         assertEquals(now + 10_800_000L, categories.expiresAt)
-        assertEquals(categories.expiresAt, collections.expiresAt)
         assertFalse(categories.isExpired(categories.expiresAt - 1))
         assertTrue(categories.isExpired(categories.expiresAt))
     }

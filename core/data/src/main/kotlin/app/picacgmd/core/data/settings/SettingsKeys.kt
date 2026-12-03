@@ -16,6 +16,7 @@ internal object SettingsKeys {
     val apiRouteAddress = stringPreferencesKey("api_route_address")
     val syncedApiAddresses = stringPreferencesKey("synced_api_addresses")
     val apiRoutesSyncedAt = longPreferencesKey("api_routes_synced_at")
+    val autoSyncApiRoutes = booleanPreferencesKey("auto_sync_api_routes")
     /** Read only: custom routes were removed, the key just identifies a stale custom selection. */
     val legacyCustomApiIp = stringPreferencesKey("custom_api_ip")
     val imageRoutingMode = stringPreferencesKey("image_routing_mode")
@@ -91,7 +92,8 @@ internal object SettingsKeys {
     val autoDownloadOnFavourite = booleanPreferencesKey("auto_download_on_favourite")
     val autoDownloadWifiOnly = booleanPreferencesKey("auto_download_wifi_only")
     val autoDeleteDownloadOnUnfavourite = booleanPreferencesKey("auto_delete_download_on_unfavourite")
-    val showCommentsInDownloads = booleanPreferencesKey("show_comments_in_downloads")
+    /** Read only: download detail merged into the comic page; the stale value is removed on read, backup and restore. */
+    val legacyShowCommentsInDownloads = booleanPreferencesKey("show_comments_in_downloads")
     val autoPunchIn = booleanPreferencesKey("auto_punch_in")
     val appLockEnabled = booleanPreferencesKey("app_lock_enabled")
     val biometricUnlockEnabled = booleanPreferencesKey("biometric_unlock_enabled")

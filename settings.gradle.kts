@@ -5,7 +5,6 @@ pluginManagement {
             content {
                 includeGroupByRegex("androidx\\..*")
                 includeGroupByRegex("com\\.android.*")
-                includeGroup("com.google.android.material")
                 includeGroup("com.google.testing.platform")
             }
         }
@@ -21,7 +20,6 @@ dependencyResolutionManagement {
             content {
                 includeGroupByRegex("androidx\\..*")
                 includeGroupByRegex("com\\.android.*")
-                includeGroup("com.google.android.material")
                 includeGroup("com.google.testing.platform")
             }
         }
