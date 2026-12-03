@@ -296,7 +296,7 @@ internal class SystemBackupStorage(
             database.setForeignKeyConstraintsEnabled(true)
             database.transaction {
                 // Children first; old schemas may not have every table, and library tables are never touched.
-                for (table in listOf("download_pictures", "download_eps", "download_comics", "remote_images", "api_cache")) {
+                for (table in listOf("download_pictures", "download_eps", "download_comic_info", "download_comics", "remote_images", "api_cache")) {
                     val exists = database.rawQuery(
                         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", arrayOf(table),
                     ).use { it.moveToFirst() }

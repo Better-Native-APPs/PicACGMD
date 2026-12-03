@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.database.sqlite.SQLiteDatabase
 import androidx.datastore.preferences.core.stringPreferencesKey
 import app.picacgmd.core.data.db.HistoryTombstone
+import app.picacgmd.core.data.db.DownloadStatus
 import app.picacgmd.core.data.db.PicaDatabase
 import app.picacgmd.core.data.settings.AppTheme
 import app.picacgmd.core.data.settings.SettingsRepository
@@ -94,6 +95,7 @@ class SystemRestoreTest {
         val library = stageRestore(version = 5)
         storage.consumeRestore()
         assertCleanRestore(library)
+        assertEquals(0, BackupDatabaseFixture.count(storage.databaseFile, "remote_images"))
         SQLiteDatabase.openDatabase(storage.databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use {
             assertEquals(5, it.version, "Cleanup must not migrate or rewrite the restored schema")
         }
@@ -108,15 +110,16 @@ class SystemRestoreTest {
         } finally {
             database.close()
         }
-        SQLiteDatabase.openDatabase(storage.databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { assertEquals(6, it.version) }
+        SQLiteDatabase.openDatabase(storage.databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { assertEquals(7, it.version) }
     }
 
     @Test
     fun versionSixRestoreKeepsHistorySyncVersionsAndTombstonesWhileCleaningDownloadsAndCaches() {
-        val library = stageRestore()
+        val library = stageRestore(version = 6)
         assertEquals(BackupDatabaseFixture.libraryTables.toSet(), library.keys)
         storage.consumeRestore()
         assertCleanRestore(library)
+        assertEquals(0, BackupDatabaseFixture.count(storage.databaseFile, "remote_images"))
         SQLiteDatabase.openDatabase(storage.databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { assertEquals(6, it.version) }
         val database = PicaDatabase.create(context)
         try {
@@ -132,6 +135,36 @@ class SystemRestoreTest {
         } finally {
             database.close()
         }
+    }
+
+    @Test
+    fun versionSevenRestoreRemovesStoredComicInformationWithoutChangingTheLibraryOrSchema() {
+        val library = stageRestore(version = 7)
+        assertEquals(1, BackupDatabaseFixture.count(storage.restoredDatabaseSnapshot, "download_comic_info"))
+
+        storage.consumeRestore()
+
+        assertCleanRestore(library)
+        assertEquals(0, BackupDatabaseFixture.count(storage.databaseFile, "download_comic_info"))
+        SQLiteDatabase.openDatabase(storage.databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { assertEquals(7, it.version) }
+    }
+
+    @Test
+    fun deletingADeviceDownloadThroughItsDaoAlsoRemovesItsStoredInformation() {
+        BackupDatabaseFixture.create(storage.databaseFile).use { BackupDatabaseFixture.seed(it) }
+        val database = PicaDatabase.create(context)
+        try {
+            runBlocking(Dispatchers.IO) {
+                val dao = database.downloadDao()
+                assertTrue(dao.getComicInfo(BackupDatabaseFixture.COMIC) != null)
+                dao.transitionComic(BackupDatabaseFixture.COMIC, DownloadStatus.DELETING, updatedAt = 20_000)
+                assertEquals(1, dao.deleteComic(BackupDatabaseFixture.COMIC))
+                assertNull(dao.getComicInfo(BackupDatabaseFixture.COMIC))
+            }
+        } finally {
+            database.close()
+        }
+        assertEquals(0, BackupDatabaseFixture.count(storage.databaseFile, "download_comic_info"))
     }
 
     @Test
@@ -252,7 +285,7 @@ class SystemRestoreTest {
         assertFalse(storage.settingsFile.exists())
     }
 
-    private fun stageRestore(version: Int = 6): Map<String, List<String?>> {
+    private fun stageRestore(version: Int = 7): Map<String, List<String?>> {
         BackupPreferenceFiles.stageRestore(context)
         BackupDatabaseFixture.create(storage.restoredDatabaseSnapshot, version).use { BackupDatabaseFixture.seed(it, version) }
         val library = BackupDatabaseFixture.libraryRows(storage.restoredDatabaseSnapshot)

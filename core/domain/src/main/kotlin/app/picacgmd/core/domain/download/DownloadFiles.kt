@@ -88,6 +88,12 @@ class DownloadFileStore(private val rootProvider: () -> File) {
         return DownloadDestination(storage, "${comic.comicId}/logo", comic.thumbFilePath.takeIf(::isStoredLocation))
     }
 
+    internal fun avatarDestination(comic: DownloadComic, savedPath: String?): DownloadDestination {
+        val storage = backend(comic.storageRoot)
+        storage.checkAccess(write = true)
+        return DownloadDestination(storage, "${comic.comicId}/avatar", savedPath?.takeIf(::isStoredLocation))
+    }
+
     internal fun pictureDestination(comic: DownloadComic, picture: DownloadPicture): DownloadDestination {
         val storage = backend(comic.storageRoot)
         storage.checkAccess(write = true)
@@ -104,13 +110,23 @@ class DownloadFileStore(private val rootProvider: () -> File) {
         else -> DownloadedFileLocation.OnDisk(checkNotNull(backend(comic.storageRoot).localFile(path)))
     }
 
-    fun coverLocation(comic: DownloadComic): DownloadedFileLocation? {
+    fun coverLocation(comic: DownloadComic): DownloadedFileLocation? = readableLocation(comic, comic.thumbFilePath)
+
+    fun avatarLocation(comic: DownloadComic, path: String?): DownloadedFileLocation? =
+        path?.let { readableLocation(comic, it) }
+
+    private fun readableLocation(comic: DownloadComic, path: String): DownloadedFileLocation? {
         requireReadAccess(comic)
-        if (comic.storageRoot?.startsWith("content://") == true && !isStoredLocation(comic.thumbFilePath)) return null
-        val location = readLocation(comic, comic.thumbFilePath)
+        if (comic.storageRoot?.startsWith("content://") == true && !isStoredLocation(path)) return null
+        val location = readLocation(comic, path)
         return when (location) {
-            is DownloadedFileLocation.OnDisk -> location.takeIf { it.file.isFile && it.file.length() > 0 }
-            is DownloadedFileLocation.Document -> location.takeIf { backend(comic.storageRoot).exists(it.uri) }
+            is DownloadedFileLocation.OnDisk -> location.takeIf {
+                it.file.isFile && it.file.length() > 0 && it.file.inputStream().use { stream -> stream.read() >= 0 }
+            }
+            is DownloadedFileLocation.Document -> location.takeIf {
+                val storage = backend(comic.storageRoot)
+                storage.exists(it.uri) && storage.openRead(it.uri).use { stream -> stream.read() >= 0 }
+            }
         }
     }
 

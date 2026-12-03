@@ -99,12 +99,14 @@ class DownloadManager(
         enqueueBatch(listOf(DownloadRequest(comic, eps)))
     }
 
-    suspend fun enqueue(comic: ComicInfo, eps: List<Ep>? = null, folder: String = "") {
-        enqueue(comic.downloadSnapshot(folder), eps?.map { it.downloadSnapshot(comic.id) })
+    suspend fun enqueue(comic: ComicInfo, eps: List<Ep>? = null, folder: String = "", catalogue: List<Ep>? = null) {
+        engine.enqueue(comic, eps, folder, catalogue)
+        start()
     }
 
     suspend fun enqueue(comic: ComicSimple, eps: List<Ep>? = null, folder: String = "") {
-        enqueue(comic.downloadSnapshot(folder), eps?.map { it.downloadSnapshot(comic.id) })
+        engine.enqueue(comic, eps, folder)
+        start()
     }
 
     suspend fun enqueueBatch(comics: List<ComicSimple>, folder: String = "") {
@@ -171,6 +173,10 @@ class DownloadManager(
     fun observeCounts(comicId: String): Flow<DownloadCounts?> = dao.observeCounts(comicId)
 
     fun observeComic(comicId: String): Flow<DownloadComic?> = dao.observeComic(comicId)
+
+    fun observeStoredComic(comicId: String): Flow<StoredComic?> = engine.observeStoredComic(comicId)
+
+    suspend fun refreshStoredComic(comic: ComicInfo, eps: List<Ep>? = null) = engine.refreshStoredComic(comic, eps)
 
     suspend fun getComic(comicId: String): DownloadComic? = dao.getComic(comicId)
 
@@ -240,15 +246,16 @@ class DownloadManager(
     }
 }
 
-private fun ComicInfo.downloadSnapshot(folder: String) = DownloadComic(
+internal fun ComicInfo.downloadSnapshot(folder: String) = DownloadComic(
     comicId = id, title = title, author = author, thumbFileServer = thumb?.fileServer.orEmpty(),
     thumbPath = thumb?.path.orEmpty(), categoriesJson = PicaJson.encodeToString(categories),
     tagsJson = PicaJson.encodeToString(tags), description = description, folder = folder,
 )
 
-private fun ComicSimple.downloadSnapshot(folder: String) = DownloadComic(
+internal fun ComicSimple.downloadSnapshot(folder: String) = DownloadComic(
     comicId = id, title = title, author = author, thumbFileServer = thumb?.fileServer.orEmpty(),
-    thumbPath = thumb?.path.orEmpty(), categoriesJson = PicaJson.encodeToString(categories), folder = folder,
+    thumbPath = thumb?.path.orEmpty(), categoriesJson = PicaJson.encodeToString(categories),
+    tagsJson = PicaJson.encodeToString(tags), folder = folder,
 )
 
-private fun Ep.downloadSnapshot(comicId: String) = DownloadEp(epId = id, comicId = comicId, epOrder = order, title = title)
+internal fun Ep.downloadSnapshot(comicId: String) = DownloadEp(epId = id, comicId = comicId, epOrder = order, title = title)

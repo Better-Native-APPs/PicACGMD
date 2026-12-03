@@ -1,6 +1,7 @@
 package app.picacgmd.core.domain.download
 
 import app.picacgmd.core.data.db.DownloadComic
+import app.picacgmd.core.data.db.DownloadComicInfo
 import app.picacgmd.core.data.db.DownloadCounts
 import app.picacgmd.core.data.db.DownloadDao
 import app.picacgmd.core.data.db.DownloadEp
@@ -14,12 +15,14 @@ import kotlinx.coroutines.flow.map
 internal class FakeDownloadDao : DownloadDao() {
     private val lock = Any()
     private val comics = linkedMapOf<String, DownloadComic>()
+    private val comicInfo = linkedMapOf<String, DownloadComicInfo>()
     private val eps = linkedMapOf<String, DownloadEp>()
     private val pictures = linkedMapOf<String, DownloadPicture>()
     private val revision = MutableStateFlow(0L)
     var acceptedResults = 0
         private set
     val resultBatchSizes = mutableListOf<Int>()
+    var comicInfoWriteFailure: Exception? = null
     private val active = setOf(DownloadStatus.QUEUED, DownloadStatus.RUNNING)
 
     private fun <T> query(block: () -> T): T = synchronized(lock) { block() }
@@ -35,6 +38,8 @@ internal class FakeDownloadDao : DownloadDao() {
     override fun observeFolders() = observe { comics.values.map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted() }
     override fun observeComic(comicId: String) = observe { comics[comicId] }
     override suspend fun getComic(comicId: String) = query { comics[comicId] }
+    override fun observeComicInfo(comicId: String) = observe { comicInfo[comicId] }
+    override suspend fun getComicInfo(comicId: String) = query { comicInfo[comicId] }
     override suspend fun getNextComic() = query {
         comics.values.filter { it.status in active }.minWithOrNull(compareBy({ it.createdAt }, { it.comicId }))
     }
@@ -71,6 +76,21 @@ internal class FakeDownloadDao : DownloadDao() {
     }
 
     override suspend fun upsertComic(comic: DownloadComic) { change { comics[comic.comicId] = comic } }
+    override suspend fun upsertComicInfo(info: DownloadComicInfo) {
+        comicInfoWriteFailure?.let { throw it }
+        change {
+            check(comics.containsKey(info.comicId))
+            comicInfo[info.comicId] = info
+        }
+    }
+    override suspend fun updateComicMetadata(comicId: String, title: String, author: String,
+        description: String, categoriesJson: String, tagsJson: String) {
+        change {
+            val comic = comics[comicId] ?: return@change
+            comics[comicId] = comic.copy(title = title, author = author, description = description,
+                categoriesJson = categoriesJson, tagsJson = tagsJson)
+        }
+    }
     override suspend fun upsertEps(eps: List<DownloadEp>) { change { eps.forEach { this.eps[it.epId] = it } } }
     override suspend fun upsertPictures(pictures: List<DownloadPicture>) { change { pictures.forEach { this.pictures[it.pictureId] = it } } }
     override suspend fun claimPicture(pictureId: String, updatedAt: Long): Int = change {
@@ -211,6 +231,7 @@ internal class FakeDownloadDao : DownloadDao() {
     override suspend fun deleteComic(comicId: String): Int = change {
         if (comics[comicId]?.status != DownloadStatus.DELETING) return@change 0
         comics.remove(comicId)
+        comicInfo.remove(comicId)
         eps.entries.removeIf { it.value.comicId == comicId }
         pictures.entries.removeIf { it.value.comicId == comicId }
         1

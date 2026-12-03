@@ -1,13 +1,17 @@
 package app.picacgmd.core.domain.download
 
 import app.picacgmd.core.data.db.DownloadComic
+import app.picacgmd.core.data.db.DownloadComicInfo
 import app.picacgmd.core.data.db.DownloadEp
 import app.picacgmd.core.data.db.DownloadPicture
 import app.picacgmd.core.data.db.DownloadStatus
 import app.picacgmd.core.data.settings.AppSettings
 import app.picacgmd.core.data.settings.RoutingMode
+import app.picacgmd.core.network.ComicInfo
+import app.picacgmd.core.network.Ep
 import app.picacgmd.core.network.PicaApi
 import app.picacgmd.core.network.PicaClientFactory
+import app.picacgmd.core.network.PicaJson
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
@@ -32,6 +36,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -225,6 +230,7 @@ class DownloadEngineTest {
         assertNotNull(dao.getComic(COMIC))
         assertEquals(0, apiServer.requestCount)
         assertNotNull(engine.files.allEpisodesRequest(COMIC))
+        keepStoredComic(COMIC, catalogue = null)
         enqueueApi("""{"eps":{"docs":[{"_id":"$EP","order":1,"title":"第一话"}],"pages":2}}""")
         enqueueApi("""{"eps":{"docs":[{"_id":"ep-2","order":2,"title":"第二话"}],"pages":2}}""")
         enqueuePictures("picture-1", page = 1, pages = 2)
@@ -256,6 +262,8 @@ class DownloadEngineTest {
                 DownloadEp("ep-3", "comic-2", 1, "第一话"),
             )),
         ))
+        keepStoredComic(COMIC)
+        keepStoredComic("comic-2")
         enqueuePictures("picture-1", page = 1, pages = 2)
         enqueuePictures("picture-2", page = 2, pages = 2)
         enqueuePictures("picture-3", page = 1, pages = 1)
@@ -291,6 +299,7 @@ class DownloadEngineTest {
             DownloadEp(EP, COMIC, 1, "第一话"),
             DownloadEp("ep-2", COMIC, 2, "第二话"),
         ))))
+        keepStoredComic(COMIC)
         enqueuePictures("picture-1", page = 1, pages = 1)
         apiServer.enqueue(MockResponse.Builder().code(404).body("""{"code":404,"message":"missing"}""").build())
         imageServer.enqueue(imageResponse())
@@ -375,6 +384,7 @@ class DownloadEngineTest {
         val engine = engine(this, files)
         engine.enqueue(listOf(DownloadRequest(DownloadComic(COMIC, "漫画",
             thumbFileServer = imageServer.url("/").toString(), thumbPath = "cover.gif"), listOf(DownloadEp(EP, COMIC, 1, "第一话")))))
+        keepStoredComic(COMIC)
         enqueuePictures("picture-1", 1, 1)
         repeat(2) { imageServer.enqueue(imageResponse()) }
         engine.runUntilIdle()
@@ -412,6 +422,14 @@ class DownloadEngineTest {
             DownloadPicture("picture-$it", COMIC, EP, 1, it, imageServer.url("/").toString(), "$it.gif")
         })
         dao.refreshProgress(COMIC, 0)
+        keepStoredComic(COMIC)
+    }
+
+    private suspend fun keepStoredComic(comicId: String, catalogue: List<Ep>? = emptyList()) {
+        val comic = checkNotNull(dao.getComic(comicId))
+        dao.upsertComicInfo(DownloadComicInfo(comicId,
+            infoJson = PicaJson.encodeToString(ComicInfo(id = comicId, title = comic.title)),
+            epsJson = catalogue?.let { PicaJson.encodeToString(it) }.orEmpty()))
     }
 
     private fun enqueueApi(data: String) { apiServer.enqueue(MockResponse.Builder().body("""{"code":200,"data":$data}""").build()) }
