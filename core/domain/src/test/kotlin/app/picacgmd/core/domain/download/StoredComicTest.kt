@@ -42,6 +42,7 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
 import okhttp3.OkHttpClient
 import sun.misc.Unsafe
 
@@ -334,6 +335,100 @@ internal class StoredComicTest {
         assertFalse(assertNotNull(facade(engine).observeStoredComic(COMIC).first()).complete)
         assertNull(dao.getComicInfo(COMIC))
         assertEquals(0, imageServer.requestCount)
+    }
+
+    @Test
+    fun startupCompletesLegacyDownloadsOnceWithoutAddingChaptersOrChangingQueueState() = runTest {
+        val manager = facade(engine(this))
+        val legacy = DownloadComic(COMIC, "Old title", status = DownloadStatus.DONE,
+            completedEpCount = 1, completedPictureCount = 20, downloadedBytes = 1234, completedAt = 10)
+        dao.upsertComic(legacy)
+        val chapter = DownloadEp("ep-1", COMIC, 1, "Chapter 1", status = DownloadStatus.DONE)
+        dao.upsertEps(listOf(chapter))
+
+        assertEquals(1, manager.completeStoredComics())
+
+        val stored = assertNotNull(manager.observeStoredComic(COMIC).first())
+        assertTrue(stored.complete)
+        assertTrue(stored.wholeCatalogue)
+        assertEquals(comic(), stored.comic)
+        assertEquals(catalogue, stored.eps)
+        assertNotNull(stored.avatar)
+        assertTrue(assertNotNull(dao.getComicInfo(COMIC)).checkedAt > 0)
+        assertEquals(listOf(chapter), manager.observeChapters(COMIC).first())
+        val updated = assertNotNull(dao.getComic(COMIC))
+        assertEquals(legacy.copy(title = comic().title, author = comic().author, description = comic().description,
+            categoriesJson = PicaJson.encodeToString(comic().categories), tagsJson = PicaJson.encodeToString(comic().tags)), updated)
+
+        assertEquals(3, apiServer.requestCount)
+        assertEquals(0, manager.completeStoredComics())
+        assertEquals(3, apiServer.requestCount)
+    }
+
+    @Test
+    fun startupCompletesAnEpisodesOnlyDownloadWithoutRefetchingItsCatalogue() = runTest {
+        val manager = facade(engine(this))
+        dao.upsertComic(DownloadComic(COMIC, "Old title", status = DownloadStatus.PAUSED))
+        dao.upsertComicInfo(DownloadComicInfo(COMIC, epsJson = PicaJson.encodeToString(catalogue)))
+
+        assertEquals(1, manager.completeStoredComics())
+
+        val stored = assertNotNull(manager.observeStoredComic(COMIC).first())
+        assertTrue(stored.complete)
+        assertTrue(stored.wholeCatalogue)
+        assertEquals(catalogue, stored.eps)
+        assertEquals(DownloadStatus.PAUSED, dao.getComic(COMIC)?.status)
+        assertEquals(1, apiServer.requestCount)
+    }
+
+    @Test
+    fun startupRecordsServerRejectionAndStillCompletesTheNextDownload() = runTest {
+        val manager = facade(engine(this))
+        dao.upsertComic(DownloadComic("gone", "Gone", createdAt = 1))
+        dao.upsertComic(DownloadComic(COMIC, "Old title", createdAt = 2))
+        apiServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = when (request.url.encodedPath) {
+                "/comics/gone" -> MockResponse.Builder().code(404).body("""{"code":404}""").build()
+                "/comics/$COMIC" -> infoResponse()
+                "/comics/$COMIC/eps" -> apiResponse("""{"eps":{"docs":${PicaJson.encodeToString(catalogue)},"pages":1}}""")
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+
+        assertEquals(1, manager.completeStoredComics())
+
+        assertFalse(assertNotNull(manager.observeStoredComic("gone").first()).complete)
+        assertTrue(assertNotNull(dao.getComicInfo("gone")).checkedAt > 0)
+        assertTrue(assertNotNull(manager.observeStoredComic(COMIC).first()).complete)
+        assertEquals(3, apiServer.requestCount)
+        assertEquals(0, manager.completeStoredComics())
+        assertEquals(3, apiServer.requestCount)
+    }
+
+    @Test
+    fun startupStopsAtTransportFailureAndTriesThatDownloadAgainOnTheNextPass() = runTest {
+        val manager = facade(engine(this))
+        dao.upsertComic(DownloadComic(COMIC, "Old title", createdAt = 1))
+        dao.upsertComic(DownloadComic("later", "Later", createdAt = 2))
+        dao.upsertComicInfo(DownloadComicInfo(COMIC, epsJson = PicaJson.encodeToString(catalogue)))
+        val firstRequest = AtomicInteger()
+        apiServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.url.encodedPath) {
+                "/comics/$COMIC" -> if (firstRequest.incrementAndGet() == 1) {
+                    MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build()
+                } else infoResponse()
+                "/comics/later" -> MockResponse.Builder().code(404).body("""{"code":404}""").build()
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+
+        assertEquals(0, manager.completeStoredComics())
+
+        assertEquals(0L, dao.getComicInfo(COMIC)?.checkedAt)
+        assertNull(dao.getComicInfo("later"))
+        assertEquals(1, apiServer.requestCount)
+        assertEquals(1, manager.completeStoredComics())
+        assertEquals(3, apiServer.requestCount)
     }
 
     private fun engine(scope: TestScope, files: DownloadFileStore = DownloadFileStore(root)) = DownloadEngine(

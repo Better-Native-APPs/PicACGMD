@@ -1,5 +1,6 @@
 package app.picacgmd.core.domain.download
 
+import app.picacgmd.core.data.db.ComicFailedPictures
 import app.picacgmd.core.data.db.DownloadComic
 import app.picacgmd.core.data.db.DownloadComicInfo
 import app.picacgmd.core.data.db.DownloadCounts
@@ -35,6 +36,9 @@ internal class FakeDownloadDao : DownloadDao() {
         comics.values.filter { it.status != DownloadStatus.DELETING && (folder == null || it.folder == folder) &&
             it.title.contains(search, ignoreCase = true) }.sortedWith(compareBy({ it.createdAt }, { it.comicId }))
     }
+    override suspend fun getNonDeletingComics() = query {
+        comics.values.filter { it.status != DownloadStatus.DELETING }.sortedWith(compareBy({ it.createdAt }, { it.comicId }))
+    }
     override fun observeFolders() = observe { comics.values.map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted() }
     override fun observeComic(comicId: String) = observe { comics[comicId] }
     override suspend fun getComic(comicId: String) = query { comics[comicId] }
@@ -61,6 +65,10 @@ internal class FakeDownloadDao : DownloadDao() {
     }.sortedWith(compareBy({ it.epOrder }, { it.pictureIndex }, { it.pictureId })).take(limit)
 
     override fun observeCounts(comicId: String) = observe { counts(comicId) }
+    override fun observeFailedPictureCounts() = observe {
+        pictures.values.filter { it.status == DownloadStatus.FAILED }.groupingBy { it.comicId }.eachCount()
+            .map { (comicId, count) -> ComicFailedPictures(comicId, count) }
+    }
     override suspend fun getCounts(comicId: String) = query { counts(comicId) }
     private fun counts(comicId: String): DownloadCounts? {
         if (comics[comicId] == null) return null

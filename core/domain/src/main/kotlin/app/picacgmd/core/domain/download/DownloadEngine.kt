@@ -78,6 +78,7 @@ internal class DownloadEngine(
     private val onStorageFallback: suspend (String) -> Unit = {},
 ) {
     private val runMutex = Mutex()
+    private val storedCompletionMutex = Mutex()
     private val comicLocks = ConcurrentHashMap<String, Mutex>()
     private val latestSettings = MutableStateFlow(AppSettings.DEFAULT)
     private val latestNetwork = MutableStateFlow(DownloadNetworkState.OFFLINE)
@@ -141,16 +142,83 @@ internal class DownloadEngine(
                 return@withComicLock false
             }
             val stored = dao.getComicInfo(comic.id) ?: DownloadComicInfo(comic.id)
-            val previousAvatar = stored.infoJson.decodeStoredOrNull<ComicInfo>()?.creator?.avatar
-            val avatarChanged = previousAvatar.identity() != comic.creator?.avatar.identity()
-            val next = stored.copy(
-                infoJson = PicaJson.encodeToString(comic),
-                epsJson = eps?.let { PicaJson.encodeToString(it.sortedBy(Ep::order)) } ?: stored.epsJson,
-                savedAt = nowMillis(),
-                avatarPath = stored.avatarPath.takeUnless { avatarChanged },
-                avatarFormat = stored.avatarFormat.takeUnless { avatarChanged },
-            )
+            val next = stored.withMetadata(comic, eps, savedAt = nowMillis())
             dao.saveComicInfo(next, comic.downloadSnapshot(download.folder), activeOnly)
+        }
+
+    private fun DownloadComicInfo.withMetadata(comic: ComicInfo, eps: List<Ep>?, savedAt: Long): DownloadComicInfo {
+        val previousAvatar = infoJson.decodeStoredOrNull<ComicInfo>()?.creator?.avatar
+        val avatarChanged = previousAvatar.identity() != comic.creator?.avatar.identity()
+        return copy(
+            infoJson = PicaJson.encodeToString(comic),
+            epsJson = eps?.let { PicaJson.encodeToString(it.sortedBy(Ep::order)) } ?: epsJson,
+            savedAt = savedAt,
+            avatarPath = avatarPath.takeUnless { avatarChanged },
+            avatarFormat = avatarFormat.takeUnless { avatarChanged },
+        )
+    }
+
+    suspend fun completeStoredComics(): Int = withContext(ioDispatcher) {
+        if (!storedCompletionMutex.tryLock()) return@withContext 0
+        try {
+            var completed = 0
+            for (download in dao.getNonDeletingComics()) {
+                val comicId = download.comicId
+                val stored = dao.getComicInfo(comicId)
+                if ((stored?.checkedAt ?: 0L) > 0L) continue
+                val info = stored?.infoJson?.decodeStoredOrNull<ComicInfo>()?.takeIf { it.id == comicId }
+                val catalogue = stored?.epsJson?.decodeStoredOrNull<List<Ep>>()
+                if (info != null && catalogue != null) continue
+
+                val (fetchedInfo, fetchedCatalogue) = try {
+                    val missingInfo = if (info == null) {
+                        apiProvider().comicInfo(comicId).getOrThrow().takeIf { it.id == comicId }
+                    } else null
+                    val missingCatalogue = if (catalogue == null) fetchStoredCatalogue(comicId) else null
+                    missingInfo to missingCatalogue
+                } catch (exception: CancellationException) {
+                    throw exception
+                } catch (exception: IOException) {
+                    val transient = exception !is PicaException ||
+                        (exception.code == null && exception.httpStatus == null) ||
+                        exception.code == 401 ||
+                        exception.httpStatus == 401 ||
+                        exception.httpStatus == 429 ||
+                        exception.httpStatus in 500..599
+                    if (transient) break
+                    recordStoredComicCheck(download, null, null)
+                    continue
+                }
+
+                if (recordStoredComicCheck(download, fetchedInfo, fetchedCatalogue)) {
+                    completed++
+                    bestEffort { downloadStoredAvatar(comicId, activeOnly = false) }
+                }
+            }
+            completed
+        } finally {
+            storedCompletionMutex.unlock()
+        }
+    }
+
+    private suspend fun recordStoredComicCheck(download: DownloadComic, info: ComicInfo?, eps: List<Ep>?): Boolean =
+        withComicLock(download.comicId) {
+            val current = dao.getComic(download.comicId) ?: return@withComicLock false
+            if (current.status == DownloadStatus.DELETING || current.createdAt != download.createdAt) {
+                return@withComicLock false
+            }
+            val stored = dao.getComicInfo(current.comicId) ?: DownloadComicInfo(current.comicId)
+            val checked = stored.copy(checkedAt = nowMillis().coerceAtLeast(1L))
+            val previousInfo = stored.infoJson.decodeStoredOrNull<ComicInfo>()?.takeIf { it.id == current.comicId }
+            val previousCatalogue = stored.epsJson.decodeStoredOrNull<List<Ep>>()
+            val comic = previousInfo ?: info
+            val catalogue = previousCatalogue ?: eps
+            if (comic == null || catalogue == null || previousInfo != null && previousCatalogue != null) {
+                dao.saveComicInfo(checked)
+                return@withComicLock false
+            }
+            val metadata = checked.withMetadata(comic, catalogue, savedAt = checked.checkedAt)
+            dao.saveComicInfo(metadata, comic.downloadSnapshot(current.folder))
         }
 
     private suspend fun saveStoredCatalogue(comicId: String, eps: List<Ep>) = withComicLock(comicId) {
@@ -168,16 +236,7 @@ internal class DownloadEngine(
                 apiProvider().comicInfo(comicId).getOrThrow().takeIf { it.id == comicId }
             } else null
             val resolved = resolvedCatalogues.remove(comicId)
-            val fetchedCatalogue = if (catalogue == null) resolved ?: informationRequest {
-                val eps = mutableListOf<Ep>()
-                var page = 1
-                do {
-                    val result = apiProvider().comicEpPage(comicId, page).getOrThrow()
-                    eps.addAll(result.docs)
-                    page++
-                } while (page <= maxOf(1, result.pages))
-                eps.distinctBy { it.id }.sortedBy(Ep::order)
-            } else null
+            val fetchedCatalogue = if (catalogue == null) resolved ?: informationRequest { fetchStoredCatalogue(comicId) } else null
             if (fetchedInfo != null) {
                 saveStoredComic(fetchedInfo, fetchedCatalogue, activeOnly = true)
             } else if (fetchedCatalogue != null) {
@@ -185,6 +244,17 @@ internal class DownloadEngine(
             }
             downloadStoredAvatar(comicId, activeOnly = true)
         }
+    }
+
+    private suspend fun fetchStoredCatalogue(comicId: String): List<Ep> {
+        val eps = mutableListOf<Ep>()
+        var page = 1
+        do {
+            val result = apiProvider().comicEpPage(comicId, page).getOrThrow()
+            eps.addAll(result.docs)
+            page++
+        } while (page <= maxOf(1, result.pages))
+        return eps.distinctBy { it.id }.sortedBy(Ep::order)
     }
 
     private suspend fun downloadStoredAvatar(comicId: String, activeOnly: Boolean) {

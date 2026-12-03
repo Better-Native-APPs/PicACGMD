@@ -18,6 +18,7 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -33,6 +34,8 @@ class DownloadFileStore(private val rootProvider: () -> File) {
     private val backends = ConcurrentHashMap<String, DownloadStorageBackend>()
     private val mutableStorageNotice = MutableStateFlow<String?>(null)
     val storageNotice = mutableStorageNotice.asStateFlow()
+    private val mutableStorageAccessFailures = MutableStateFlow(0L)
+    internal val storageAccessFailures = mutableStorageAccessFailures.asStateFlow()
 
     internal constructor(
         rootProvider: () -> File,
@@ -68,9 +71,17 @@ class DownloadFileStore(private val rootProvider: () -> File) {
 
     internal fun validateTree(treeUri: String) { backend(treeUri).checkAccess(write = true) }
 
+    internal fun canReadRoot(treeUri: String): Boolean = try {
+        backend(treeUri).checkAccess(write = false)
+        true
+    } catch (_: DownloadStorageAccessException) {
+        false
+    }
+
     fun reportStorageAccessFailure(exception: DownloadStorageAccessException) {
         backends.remove(exception.treeUri)
         mutableStorageNotice.value = "下载目录授权已失效，新下载将使用应用内部存储；已有下载请重新授权原目录"
+        mutableStorageAccessFailures.update { it + 1 }
     }
 
     fun clearStorageNotice() { mutableStorageNotice.value = null }

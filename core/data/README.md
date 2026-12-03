@@ -97,6 +97,8 @@ fun observeEps(comicId: String): Flow<List<DownloadEp>>
 fun observePictures(epId: String): Flow<List<DownloadPicture>>
 fun observeNextPendingPictures(comicId: String, limit: Int = 100): Flow<List<DownloadPicture>>
 fun observeCounts(comicId: String): Flow<DownloadCounts?>
+fun observeFailedPictureCounts(): Flow<List<ComicFailedPictures>>
+suspend fun getNonDeletingComics(): List<DownloadComic>
 suspend fun getComic(comicId: String): DownloadComic?
 suspend fun getComicInfo(comicId: String): DownloadComicInfo?
 suspend fun getNextComic(): DownloadComic?
@@ -126,7 +128,8 @@ suspend fun deleteComic(comicId: String): Int
 - `DownloadCounts` 包含 `comicId`, `totalEps`, `completedEps`, `totalPictures`, `queuedPictures`, `runningPictures`, `pausedPictures`, `failedPictures`, `completedPictures`, `deletingPictures`, `downloadedBytes`。漫画存在、图片尚未解析时返回零计数；漫画不存在时返回 null。
 - `DownloadComicInfo.infoJson` 保存完整漫画信息，`epsJson` 保存完整章节目录；空字符串表示尚未保存。完整目录不会创建下载章节或改变下载选择，旧下载没有信息行时仍可使用漫画与已选章节的快照。
 - `saveComicInfo` 在同一事务中保存信息并按需更新下载漫画的标题、作者、简介、分类和标签，不改写状态或进度。漫画不存在或正在删除时返回 false；`activeOnly = true` 还排除暂停、失败和已完成的任务。
-- `savedAt` 为最近保存服务器漫画信息的时间；`checkedAt` 为后台补全检查预留，默认 0。头像路径与封面一样支持文件地址和文档 URI，由业务层负责读写与随下载删除。
+- `observeFailedPictureCounts` 返回每本漫画的失败图片数（`ComicFailedPictures`），没有失败图片的漫画不在结果中。`getNonDeletingComics` 按创建时间与漫画 ID 排序，不包含正在删除的漫画。
+- `savedAt` 为最近保存服务器漫画信息的时间；`checkedAt` 为后台补全收到服务器答复的时间，默认 0；网络故障不会更新它。头像路径与封面一样支持文件地址和文档 URI，由业务层负责读写与随下载删除。
 - 获取待下载图片会排除暂停、删除中的父任务以及尚未完整获取图片清单的章节。先 `claimPicture`，返回 1 才可下载；随后 `getPicture` 获取该次 claim 的 `attemptCount`，以此快照构造结果。
 - `savePictureResults` 只接受 done/failed 结果，并批量更新章节、漫画计数。已暂停、删除或 claim 过期的结果返回未接受；业务层负责清理这些结果的临时文件。
 - 暂停、恢复、标记删除通过 `transitionComic` 完成，子任务在同一事务更新。恢复保留 done 图片；非法状态跳转抛出 `IllegalArgumentException`，重复状态是无副作用操作。

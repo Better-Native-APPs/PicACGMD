@@ -246,6 +246,9 @@ internal class ReadOnlyDownloadDao : DownloadDao() {
         .onStart { pictureReads.incrementAndGet(); activePictureReads.incrementAndGet() }
         .onCompletion { activePictureReads.decrementAndGet() }
     override fun observeComics(folder: String?, search: String): Flow<List<DownloadComic>> = error("Unexpected queue read")
+    override suspend fun getNonDeletingComics() =
+        comics.value.values.filter { it.status != DownloadStatus.DELETING }
+            .sortedWith(compareBy({ it.createdAt }, { it.comicId }))
     override fun observeFolders(): Flow<List<String>> = error("Unexpected folder read")
     override suspend fun getNextComic(): DownloadComic? = error("Unexpected queue read")
     override fun observeDeletingComics(): Flow<List<DownloadComic>> = error("Unexpected deletion read")
@@ -256,6 +259,10 @@ internal class ReadOnlyDownloadDao : DownloadDao() {
     override fun observeNextPendingPictures(comicId: String, limit: Int): Flow<List<DownloadPicture>> = error("Unexpected queue read")
     override suspend fun nextPendingPictures(comicId: String, limit: Int): List<DownloadPicture> = error("Unexpected queue read")
     override fun observeCounts(comicId: String): Flow<DownloadCounts?> = error("Unexpected counts read")
+    override fun observeFailedPictureCounts() = pictures.map { rows ->
+        rows.filter { it.status == DownloadStatus.FAILED }.groupingBy { it.comicId }.eachCount()
+            .map { (comicId, count) -> app.picacgmd.core.data.db.ComicFailedPictures(comicId, count) }
+    }
     override suspend fun getCounts(comicId: String): DownloadCounts? = error("Unexpected counts read")
     override suspend fun upsertComic(comic: DownloadComic) = error("Unexpected download write")
     override suspend fun upsertComicInfo(info: DownloadComicInfo) = error("Unexpected download write")

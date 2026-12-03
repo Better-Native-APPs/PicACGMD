@@ -32,6 +32,8 @@ private const val DOWNLOAD_COUNTS_SQL = """
     WHERE c.comicId = :comicId GROUP BY c.comicId
 """
 
+data class ComicFailedPictures(val comicId: String, val failedCount: Int)
+
 @Dao
 abstract class DownloadDao {
     @Query("""
@@ -40,6 +42,9 @@ abstract class DownloadDao {
         ORDER BY createdAt, comicId
     """)
     abstract fun observeComics(folder: String? = null, search: String = ""): Flow<List<DownloadComic>>
+
+    @Query("SELECT * FROM download_comics WHERE status != 'deleting' ORDER BY createdAt, comicId")
+    abstract suspend fun getNonDeletingComics(): List<DownloadComic>
 
     @Query("SELECT DISTINCT folder FROM download_comics WHERE status != 'deleting' AND folder != '' ORDER BY folder")
     abstract fun observeFolders(): Flow<List<String>>
@@ -94,6 +99,9 @@ abstract class DownloadDao {
 
     @Query(DOWNLOAD_COUNTS_SQL)
     abstract fun observeCounts(comicId: String): Flow<DownloadCounts?>
+
+    @Query("SELECT comicId, COUNT(*) AS failedCount FROM download_pictures WHERE status = 'failed' GROUP BY comicId")
+    abstract fun observeFailedPictureCounts(): Flow<List<ComicFailedPictures>>
 
     @Query(DOWNLOAD_COUNTS_SQL)
     abstract suspend fun getCounts(comicId: String): DownloadCounts?
