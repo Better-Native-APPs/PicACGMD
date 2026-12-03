@@ -134,7 +134,7 @@ private val SearchIndex: List<SettingsEntry> = buildList {
     )
     add(
         SettingsPage.Reading, "默认阅读方式",
-        "阅读模式" to "条漫、相册、双页", "阅读方向" to "从上到下、从左到右、从右到左",
+        "阅读模式" to "条漫、翻页、双页、自由", "阅读方向" to "从上到下、从左到右、从右到左",
         "双页排列" to "仅用于双页相册", "阅读器背景" to "黑、灰、纸、白", "图片滤镜" to "正常、灰度、复古",
         "进度条位置" to "底部、左侧、右侧",
     )
